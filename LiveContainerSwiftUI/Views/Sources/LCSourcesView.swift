@@ -631,10 +631,21 @@ struct LCSourcesView: View {
                 emptySourcesView
                     .padding(.top, 48)
             } else if updatableApps.isEmpty {
-                Text("lc.sources.updates.empty".loc)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, 40)
+                // The downloads segment's empty-state
+                // template (Ann 2026-11-27): a 48pt
+                // secondary icon over centered secondary
+                // text, same spacing and padding.
+                VStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 48))
+                        .foregroundColor(.secondary)
+                    Text("lc.sources.updates.empty".loc)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(.secondary)
+                }
+                .padding()
+                .padding(.top, 48)
+                .frame(maxWidth: .infinity, alignment: .center)
             } else {
                 Button {
                     updateAll()

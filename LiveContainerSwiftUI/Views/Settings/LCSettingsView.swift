@@ -71,12 +71,13 @@ struct LCSettingsView: View {
     
     @EnvironmentObject private var sharedModel : SharedModel
 
-    // Downloads-library switches (Ann 2026-11-27): keep
-    // installed packages in the downloads page, and hide
-    // the downloads page itself (which also turns the
-    // keeping off — there would be nowhere to see them).
+    // Downloads-library switches (Ann 2026-11-27): the
+    // downloads page itself (on by default; turning it
+    // off also turns package keeping off — there would
+    // be nowhere to see the packages), and keeping
+    // installed packages in it.
     @AppStorage("LCSaveDownloadedPackages") var saveDownloadedPackages = true
-    @AppStorage("LCDownloadsPageHidden") var downloadsPageHidden = false
+    @AppStorage("LCDownloadsPageEnabled") var downloadsPageEnabled = true
 
     @State private var isViewAppeared = false
     
@@ -184,20 +185,21 @@ struct LCSettingsView: View {
                 // sources tab.
                 if sharedModel.multiLCStatus != 2 {
                     Section {
-                        Toggle(isOn: $downloadsPageHidden) {
-                            Text("lc.settings.hideDownloadsPage".loc)
+                        Toggle(isOn: $downloadsPageEnabled) {
+                            Text("lc.settings.enableDownloadsPage".loc)
                         }
-                        .onChange(of: downloadsPageHidden) { hidden in
-                            // A hidden downloads page turns
-                            // package keeping off with it.
-                            if hidden {
+                        .onChange(of: downloadsPageEnabled) { enabled in
+                            // Turning the downloads page off
+                            // turns package keeping off with
+                            // it.
+                            if !enabled {
                                 saveDownloadedPackages = false
                             }
                         }
                         Toggle(isOn: $saveDownloadedPackages) {
                             Text("lc.settings.savePackages".loc)
                         }
-                        .disabled(downloadsPageHidden)
+                        .disabled(!downloadsPageEnabled)
                     } header: {
                         Text("lc.settings.sourceManagement".loc)
                     }

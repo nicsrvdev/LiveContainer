@@ -105,6 +105,7 @@ struct LCTabView: View {
             }
         }
         .task {
+            migrateDownloadsPageSwitch()
             closeDuplicatedWindow()
             checkLastLaunchError()
             checkTeamId()
@@ -155,6 +156,21 @@ struct LCTabView: View {
         sharedModel.deepLink = url
     }
     
+    /// One-time polarity migration for the downloads-page
+    /// switch (Ann 2026-11-27): the first shipped build
+    /// stored it inverted as LCDownloadsPageHidden; the
+    /// switch is now LCDownloadsPageEnabled, default on.
+    /// Idempotent — after the first run the old key is
+    /// gone and this does nothing.
+    func migrateDownloadsPageSwitch() {
+        let defaults = UserDefaults.standard
+        if defaults.object(forKey: "LCDownloadsPageEnabled") == nil,
+           let hidden = defaults.object(forKey: "LCDownloadsPageHidden") as? Bool {
+            defaults.set(!hidden, forKey: "LCDownloadsPageEnabled")
+            defaults.removeObject(forKey: "LCDownloadsPageHidden")
+        }
+    }
+
     func closeDuplicatedWindow() {
         if let session = sceneDelegate.window?.windowScene?.session, DataManager.shared.model.mainWindowOpened {
             UIApplication.shared.requestSceneSessionDestruction(session, options: nil) { e in

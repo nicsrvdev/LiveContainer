@@ -181,8 +181,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @EnvironmentObject private var sharedAppSortManager : LCAppSortManager
     
     // Keep installed packages in the downloads library
-    // (Ann 2026-11-27 setting; hiding the downloads page
-    // forces it off in the settings UI).
+    // (Ann 2026-11-27 setting; turning the downloads page
+    // off forces it off in the settings UI).
     @AppStorage("LCSaveDownloadedPackages") var saveDownloadedPackages = true
     @AppStorage("LCMultitaskMode", store: LCUtils.appGroupUserDefault) var multitaskMode: MultitaskMode = .virtualWindow
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false

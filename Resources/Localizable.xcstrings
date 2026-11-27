@@ -24226,6 +24226,29 @@
         }
       }
     },
+    "lc.settings.enableDownloadsPage" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enable Downloads Page"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启下载页"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開啟下載頁"
+          }
+        }
+      }
+    },
     "lc.settings.FrameIcon" : {
       "extractionState" : "manual",
       "localizations" : {

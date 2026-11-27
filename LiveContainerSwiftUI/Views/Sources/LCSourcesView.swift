@@ -52,7 +52,7 @@ struct LCSourcesView: View {
     @AppStorage("LCSourceAppSortAll") private var allSourcesSortRaw: String = LCSourceAppSort.sourceOrder.rawValue
     // The downloads segment can be switched off in
     // Settings (Ann 2026-11-27).
-    @AppStorage("LCDownloadsPageHidden") private var downloadsPageHidden = false
+    @AppStorage("LCDownloadsPageEnabled") private var downloadsPageEnabled = true
     @State private var isManagingSources = false
     @State private var selectedSegment = 0
     @State private var ignoreTick = 0
@@ -82,7 +82,7 @@ struct LCSourcesView: View {
     var body: some View {
         NavigationView {
             Group {
-                if selectedSegment == 2 && !downloadsPageHidden {
+                if selectedSegment == 2 && downloadsPageEnabled {
                     LCDownloadsView {
                         segmentPicker
                     }
@@ -203,11 +203,11 @@ struct LCSourcesView: View {
                 isViewAppeared = true
             }
         }
-        .onChange(of: downloadsPageHidden) { hidden in
+        .onChange(of: downloadsPageEnabled) { enabled in
             // Sitting on the downloads segment when it is
             // switched off: fall back to the software
             // segment (its picker tag no longer exists).
-            if hidden && selectedSegment == 2 {
+            if !enabled && selectedSegment == 2 {
                 selectedSegment = 0
             }
         }
@@ -305,7 +305,7 @@ struct LCSourcesView: View {
             Picker("lc.sources.segment".loc, selection: $selectedSegment) {
                 Text("lc.sources.segment.software".loc).tag(0)
                 Text("lc.sources.segment.updatesWithCount".localizeWithFormat(updatableApps.count)).tag(1)
-                if !downloadsPageHidden {
+                if downloadsPageEnabled {
                     Text("lc.sources.segment.downloadsWithCount".localizeWithFormat(visibleDownloadCount)).tag(2)
                 }
             }

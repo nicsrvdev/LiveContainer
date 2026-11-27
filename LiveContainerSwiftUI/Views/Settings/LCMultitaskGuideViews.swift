@@ -261,6 +261,18 @@ private struct LCGuideFigure: View {
     /// this mode), the four 44-point corner areas
     /// shaded.
     private func cornerWindow(_ s: CGFloat) -> some View {
+        // Everything is a direct child of this one
+        // stack, which the window rectangle sizes — so
+        // offsets measure from the window's true
+        // top-left, the pattern windowWithBar uses. The
+        // wedges used to live in a nested stack sized by
+        // its own small content (the text lines) and
+        // then centered inside a forced window-size
+        // frame: displaced by half the size difference,
+        // the right and bottom wedges landed outside
+        // the clip and were never drawn at all, in any
+        // build (found 2026-11-27, after two builds in
+        // which only their color and the badges moved).
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 40 * s)
                 .fill(Color(uiColor: .systemBackground))
@@ -269,33 +281,30 @@ private struct LCGuideFigure: View {
                     RoundedRectangle(cornerRadius: 40 * s)
                         .stroke(Color(uiColor: .separator), lineWidth: 1)
                 )
-            ZStack(alignment: .topLeading) {
-                VStack(alignment: .leading, spacing: 14 * s) {
-                    skeletonLine(250, s: s)
-                    skeletonLine(180, s: s)
-                    skeletonLine(215, s: s)
-                    skeletonLine(150, s: s)
-                }
-                .offset(x: 24 * s, y: 40 * s)
-                Rectangle()
-                    .fill(Color.accentColor.opacity(0.38))
-                    .frame(width: 44 * s, height: 44 * s)
-                Rectangle()
-                    .fill(Color.accentColor.opacity(0.38))
-                    .frame(width: 44 * s, height: 44 * s)
-                    .offset(x: 300 * s)
-                Rectangle()
-                    .fill(Color.accentColor.opacity(0.38))
-                    .frame(width: 44 * s, height: 44 * s)
-                    .offset(y: 627 * s)
-                Rectangle()
-                    .fill(Color.accentColor.opacity(0.38))
-                    .frame(width: 44 * s, height: 44 * s)
-                    .offset(x: 300 * s, y: 627 * s)
+            Rectangle()
+                .fill(Color.accentColor.opacity(0.38))
+                .frame(width: 44 * s, height: 44 * s)
+            Rectangle()
+                .fill(Color.accentColor.opacity(0.38))
+                .frame(width: 44 * s, height: 44 * s)
+                .offset(x: 300 * s)
+            Rectangle()
+                .fill(Color.accentColor.opacity(0.38))
+                .frame(width: 44 * s, height: 44 * s)
+                .offset(y: 627 * s)
+            Rectangle()
+                .fill(Color.accentColor.opacity(0.38))
+                .frame(width: 44 * s, height: 44 * s)
+                .offset(x: 300 * s, y: 627 * s)
+            VStack(alignment: .leading, spacing: 14 * s) {
+                skeletonLine(250, s: s)
+                skeletonLine(180, s: s)
+                skeletonLine(215, s: s)
+                skeletonLine(150, s: s)
             }
-            .frame(width: 344 * s, height: 671 * s)
-            .clipShape(RoundedRectangle(cornerRadius: 40 * s))
+            .offset(x: 24 * s, y: 40 * s)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 40 * s))
         .offset(x: 43 * s, y: 121 * s)
     }
 }

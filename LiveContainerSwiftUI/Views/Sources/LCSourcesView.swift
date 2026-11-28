@@ -77,6 +77,15 @@ struct LCSourcesView: View {
         viewModel.enabledSources.reduce(0) { $0 + ($1.source?.apps.count ?? 0) }
     }
 
+    /// Whether any enabled source is carrying a load
+    /// error. While one is, its true app count is
+    /// unknown, so the all-sources list shows the error
+    /// cards alone instead of also claiming the sources
+    /// hold no apps (Ann 2026-11-29 audit).
+    private var anyEnabledSourceHasError: Bool {
+        viewModel.enabledSources.contains { $0.error != nil }
+    }
+
     @State private var isViewAppeared = false
 
     var body: some View {
@@ -241,6 +250,10 @@ struct LCSourcesView: View {
                !newSources.contains(where: { $0.id == selectedSourceChip }) {
                 self.selectedSourceChip = nil
             }
+            resetSegmentIfPickerHidden()
+        }
+        .onChange(of: downloadStore.count) { _ in
+            resetSegmentIfPickerHidden()
         }
         .onChange(of: viewModel.disabledSourceURLs) { _ in
             // A switched-off source's chip falls back to all.
@@ -318,7 +331,7 @@ struct LCSourcesView: View {
         if !viewModel.sources.isEmpty || downloadStore.count > 0 {
             Picker("lc.sources.segment".loc, selection: $selectedSegment) {
                 Text("lc.sources.segment.software".loc).tag(0)
-                Text("lc.sources.segment.updatesWithCount".localizeWithFormat(updatableApps.count)).tag(1)
+                Text("lc.sources.segment.updatesWithCount".localizeWithFormat(updateBadgeCount)).tag(1)
                 if downloadsPageEnabled {
                     Text("lc.sources.segment.downloadsWithCount".localizeWithFormat(visibleDownloadCount)).tag(2)
                 }
@@ -326,6 +339,17 @@ struct LCSourcesView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal)
             .padding(.vertical, 8)
+        }
+    }
+
+    /// The picker hides itself when there are no sources
+    /// and no downloads; a segment left selected then has
+    /// no tappable way out, so fall back to the software
+    /// segment, whose empty state offers the way in (Ann
+    /// 2026-11-29 audit).
+    private func resetSegmentIfPickerHidden() {
+        if viewModel.sources.isEmpty, downloadStore.count == 0, selectedSegment != 0 {
+            selectedSegment = 0
         }
     }
 
@@ -381,7 +405,7 @@ struct LCSourcesView: View {
                     sourceErrorCard(item: item)
                     if let source = item.source {
                         let apps = displayedApps(source.apps, for: item)
-                        if apps.isEmpty {
+                        if apps.isEmpty, item.error == nil {
                             emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
                                 .padding(.top, 48)
                         } else {
@@ -405,7 +429,7 @@ struct LCSourcesView: View {
                         sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: false)
                             .padding(.horizontal)
                     }
-                    if totalSourceAppsCount == 0 {
+                    if totalSourceAppsCount == 0, !anyEnabledSourceHasError {
                         emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
                             .padding(.top, 48)
                     }
@@ -423,7 +447,7 @@ struct LCSourcesView: View {
                             }
                         }
                     }
-                    if totalSourceAppsCount == 0 {
+                    if totalSourceAppsCount == 0, !anyEnabledSourceHasError {
                         emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
                             .padding(.top, 48)
                     }
@@ -836,6 +860,10 @@ struct LCSourcesView: View {
     private func copyLatestDownloadURL(_ app: AltStoreSourceApp) {
         if let url = app.latestVersion?.downloadURL {
             UIPasteboard.general.string = url.absoluteString
+            // The copy used to land in silence, unlike
+            // every neighbouring action (Ann 2026-11-29
+            // audit): the reminder bar confirms it.
+            showToast(.success, "lc.common.copied".loc)
         }
     }
 
@@ -967,7 +995,15 @@ struct LCSourcesView: View {
     private func handleAddSource(_ rawValue: String) async -> String? {
         let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "lc.sources.error.invalidUrl".loc }
-        return await viewModel.addSource(from: trimmed)
+        let error = await viewModel.addSource(from: trimmed)
+        if error == nil {
+            // Land on the new source's chip, so closing
+            // the manage sheet shows what was just added
+            // instead of the all-sources mix (Ann
+            // 2026-11-29 audit).
+            selectedSourceChip = viewModel.sources.first { $0.url == URL(string: trimmed) }?.id
+        }
+        return error
     }
     
     @MainActor

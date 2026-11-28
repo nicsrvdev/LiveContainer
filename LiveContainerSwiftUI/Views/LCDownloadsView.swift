@@ -86,10 +86,15 @@ struct LCDownloadsView<SegmentPicker: View>: View {
         }
     }
 
-    /// Total size over the visible packages, same recipe as
-    /// the store's (complete packages only).
+    /// Total space the visible packages actually occupy:
+    /// a complete package its full size, a partial one
+    /// what has been downloaded of it — the same set the
+    /// clear-all capsule deletes, so the number on the
+    /// capsule is what tapping it frees (Ann 2026-11-29
+    /// audit; it used to count complete packages only
+    /// while the delete took the partials too).
     private var visibleTotalSize: Int64 {
-        visiblePackages.filter { $0.isComplete }.reduce(0) { $0 + $1.size }
+        visiblePackages.reduce(0) { $0 + ($1.isComplete ? $1.size : $1.downloadedBytes) }
     }
 
     var body: some View {
@@ -313,12 +318,10 @@ struct LCDownloadsView<SegmentPicker: View>: View {
                 .fill(dynamicColors ? tint.opacity(0.5) : Color("AppBannerBG"))
         }
         .contentShape(Rectangle())
-        // No tap, no long-press menu on the card body
-        // (Ann 2026-11-27): install / resume live on the
-        // capsule alone, share and delete on the swipe —
-        // and with no gesture of its own on the body, the
-        // row's swipe has nothing left to arbitrate
-        // against but the scroll view itself.
+        // No tap of its own on the card body: install /
+        // resume live on the capsule alone, and share /
+        // delete ride the long-press menu the list wraps
+        // around each card (Ann 2026-11-28).
     }
 
     @ViewBuilder

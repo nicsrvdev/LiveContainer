@@ -134,7 +134,13 @@ struct ManageSourcesSheet: View {
                 }
             }
         }
-        .confirmationDialog(
+        // A centred alert, yes in red — the same
+        // shape as every other destructive
+        // confirmation in the app (Ann 2026-11-29);
+        // this was a bottom confirmationDialog with
+        // remove/cancel buttons until then, the odd
+        // one out.
+        .alert(
             "lc.sources.removeConfirmation.title".loc,
             isPresented: Binding<Bool>(
                 get: { sourcePendingRemoval != nil },
@@ -142,11 +148,11 @@ struct ManageSourcesSheet: View {
             ),
             presenting: sourcePendingRemoval
         ) { item in
-            Button("lc.common.remove".loc, role: .destructive) {
+            Button("lc.common.yes".loc, role: .destructive) {
                 viewModel.removeSource(item)
                 sourcePendingRemoval = nil
             }
-            Button("lc.common.cancel".loc, role: .cancel) {
+            Button("lc.common.no".loc, role: .cancel) {
                 sourcePendingRemoval = nil
             }
         } message: { item in

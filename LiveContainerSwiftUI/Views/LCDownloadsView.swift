@@ -192,7 +192,7 @@ struct LCDownloadsView<SegmentPicker: View>: View {
             }
         }
         .alert("lc.downloads.confirmDelete %@".localizeWithFormat(packageToDelete?.appName ?? ""), isPresented: $showDeleteConfirm) {
-            Button("lc.common.yes".loc) {
+            Button("lc.common.yes".loc, role: .destructive) {
                 if let record = packageToDelete {
                     store.remove(record)
                 }

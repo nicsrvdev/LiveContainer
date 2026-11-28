@@ -153,11 +153,11 @@ private struct LCGuideFigure: View {
     /// dots, the chevron, and a few content lines.
     private func windowWithBar(_ s: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 36 * s)
+            RoundedRectangle(cornerRadius: 16 * s)
                 .fill(Color(uiColor: .systemBackground))
                 .frame(width: 310 * s, height: 541 * s)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 36 * s)
+                    RoundedRectangle(cornerRadius: 16 * s)
                         .stroke(Color(uiColor: .separator), lineWidth: 1)
                 )
             HStack(spacing: 16 * s) {
@@ -259,7 +259,10 @@ private struct LCGuideFigure: View {
     /// The corner-gesture window: large but not full
     /// screen, no window bar (the bar is hidden in
     /// this mode), the four 44-point corner areas
-    /// shaded.
+    /// shaded. The corner radius is the real
+    /// window's 16 (DecoratedAppSceneViewController);
+    /// at the 40 it carried before, the clip ate
+    /// most of each corner triangle (Ann 2026-11-29).
     private func cornerWindow(_ s: CGFloat) -> some View {
         // Everything is a direct child of this one
         // stack, which the window rectangle sizes — so
@@ -274,11 +277,11 @@ private struct LCGuideFigure: View {
         // build (found 2026-11-27, after two builds in
         // which only their color and the badges moved).
         ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 40 * s)
+            RoundedRectangle(cornerRadius: 16 * s)
                 .fill(Color(uiColor: .systemBackground))
                 .frame(width: 344 * s, height: 671 * s)
                 .overlay(
-                    RoundedRectangle(cornerRadius: 40 * s)
+                    RoundedRectangle(cornerRadius: 16 * s)
                         .stroke(Color(uiColor: .separator), lineWidth: 1)
                 )
             cornerWedge(s: s, flipX: true, flipY: true)
@@ -296,7 +299,7 @@ private struct LCGuideFigure: View {
             }
             .offset(x: 24 * s, y: 40 * s)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 40 * s))
+        .clipShape(RoundedRectangle(cornerRadius: 16 * s))
         .offset(x: 43 * s, y: 121 * s)
     }
 

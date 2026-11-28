@@ -281,20 +281,12 @@ private struct LCGuideFigure: View {
                     RoundedRectangle(cornerRadius: 40 * s)
                         .stroke(Color(uiColor: .separator), lineWidth: 1)
                 )
-            Rectangle()
-                .fill(Color.accentColor.opacity(0.38))
-                .frame(width: 44 * s, height: 44 * s)
-            Rectangle()
-                .fill(Color.accentColor.opacity(0.38))
-                .frame(width: 44 * s, height: 44 * s)
+            cornerWedge(s: s, flipX: true, flipY: true)
+            cornerWedge(s: s, flipY: true)
                 .offset(x: 300 * s)
-            Rectangle()
-                .fill(Color.accentColor.opacity(0.38))
-                .frame(width: 44 * s, height: 44 * s)
+            cornerWedge(s: s, flipX: true)
                 .offset(y: 627 * s)
-            Rectangle()
-                .fill(Color.accentColor.opacity(0.38))
-                .frame(width: 44 * s, height: 44 * s)
+            cornerWedge(s: s)
                 .offset(x: 300 * s, y: 627 * s)
             VStack(alignment: .leading, spacing: 14 * s) {
                 skeletonLine(250, s: s)
@@ -306,6 +298,41 @@ private struct LCGuideFigure: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 40 * s))
         .offset(x: 43 * s, y: 121 * s)
+    }
+
+    /// One corner gesture area, shaped the way the
+    /// real handle draws itself (ResizeHandleView):
+    /// not the full 44-point square but the half of
+    /// it cut along the diagonal that misses the
+    /// corner — a right triangle with its right angle
+    /// in the corner. The shape's base orientation is
+    /// the bottom-right (resize) handle; the flips
+    /// aim it at the other corners exactly like the
+    /// real handles' transforms do (top-left is the
+    /// 180° rotation = both flips, top-right the
+    /// vertical flip, bottom-left the horizontal
+    /// one). The guide shaded the whole square until
+    /// 2026-11-29, which is not the gesture area's
+    /// shape at all (Ann, on device).
+    private func cornerWedge(s: CGFloat, flipX: Bool = false, flipY: Bool = false) -> some View {
+        CornerWedgeShape()
+            .fill(Color.accentColor.opacity(0.38))
+            .frame(width: 44 * s, height: 44 * s)
+            .scaleEffect(x: flipX ? -1 : 1, y: flipY ? -1 : 1)
+    }
+}
+
+/// The bottom-right corner handle's triangle: the
+/// half of the square on the corner's side of the
+/// diagonal joining the two neighbouring corners.
+private struct CornerWedgeShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 

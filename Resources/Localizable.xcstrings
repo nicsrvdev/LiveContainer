@@ -16465,19 +16465,19 @@
           "en" : {
             "stringUnit" : {
               "state" : "translated",
-              "value" : "Share / Export"
+              "value" : "Share Package"
             }
           },
           "zh-Hans" : {
             "stringUnit" : {
               "state" : "translated",
-              "value" : "分享导出"
+              "value" : "分享安装包"
             }
           },
           "zh-Hant" : {
             "stringUnit" : {
               "state" : "translated",
-              "value" : "分享匯出"
+              "value" : "分享安裝包"
             }
           }
       }
@@ -16488,19 +16488,19 @@
           "en" : {
             "stringUnit" : {
               "state" : "translated",
-              "value" : "Delete"
+              "value" : "Delete Package"
             }
           },
           "zh-Hans" : {
             "stringUnit" : {
               "state" : "translated",
-              "value" : "删除"
+              "value" : "删除安装包"
             }
           },
           "zh-Hant" : {
             "stringUnit" : {
               "state" : "translated",
-              "value" : "刪除"
+              "value" : "刪除安裝包"
             }
           }
       }

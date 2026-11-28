@@ -81,17 +81,31 @@ struct LCSourcesView: View {
 
     var body: some View {
         NavigationView {
-            Group {
-                if selectedSegment == 2 && downloadsPageEnabled {
+            // The three segments are pages of one paging
+            // tab view (Ann 2026-11-28): a horizontal swipe
+            // anywhere moves between them, and the
+            // segmented picker riding at the top of each
+            // page drives the same selection. This is why
+            // the downloads cards gave up their swipe
+            // actions — the two horizontal drags would
+            // have fought. The downloads page exists only
+            // while it is enabled in Settings; if it goes
+            // away under the current selection, the
+            // downloadsPageEnabled onChange below moves
+            // the selection back to the software page.
+            TabView(selection: $selectedSegment) {
+                sourcesScrollView
+                    .tag(0)
+                updatesScrollView
+                    .tag(1)
+                if downloadsPageEnabled {
                     LCDownloadsView {
                         segmentPicker
                     }
-                } else if selectedSegment == 1 {
-                    updatesScrollView
-                } else {
-                    sourcesScrollView
+                    .tag(2)
                 }
             }
+            .tabViewStyle(.page(indexDisplayMode: .never))
             .navigationTitle("lc.tabView.sources".loc)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

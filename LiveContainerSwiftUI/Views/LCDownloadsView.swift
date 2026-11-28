@@ -6,20 +6,23 @@
 //  page (Ann 2026-11-24). Every package LiveContainer downloads
 //  or imports is kept here: a finished package installs again
 //  from its button (any kept version — old versions are never
-//  overwritten), swipe left to delete it or right to share
-//  it, and an interrupted download resumes from its button.
+//  overwritten), a long press offers to share or delete it,
+//  and an interrupted download resumes from its button.
 //  The card body itself deliberately has no tap (Ann
-//  2026-11-27): one less gesture arbitrating against the
-//  row's swipe, and install-via-button is unambiguous.
+//  2026-11-27), so install-via-button is unambiguous.
 //
 //  This segment rides the shared segment shell
 //  (LCSegmentShell) — the picker as first row, so all
 //  three segments share one geometry by construction
 //  (until the 2026-11-26 stage-3 refactor this segment
 //  was a List while the others were scroll views, which
-//  put its picker lower and narrower than theirs).
-//  The swipe actions are LCSwipeActionsRow (List-only
-//  .swipeActions does not exist on a scroll view). Each
+//  put its picker lower and narrower than theirs). The
+//  cards carried two-sided swipe actions for a day
+//  (2026-11-27); Ann removed them on 2026-11-28 so the
+//  three segments could page by swiping without a
+//  gesture conflict, and the long-press menu — deleted
+//  when the swipes arrived — came back to carry them.
+//  Each
 //  package is a card in the sources segment's card
 //  style — same tint recipe, 56pt icon, install capsule
 //  — minus the source-badge and intro lines a kept
@@ -63,9 +66,6 @@ struct LCDownloadsView<SegmentPicker: View>: View {
     /// 2026-11-26, right after the install confirm).
     @State private var packageToDelete: LCDownloadedPackage?
     @State private var showDeleteConfirm = false
-    /// The one row whose swipe actions are currently
-    /// revealed; opening one row closes the others.
-    @State private var openRowID: LCDownloadedPackage.ID?
 
     init(@ViewBuilder segmentPicker: () -> SegmentPicker) {
         self.segmentPicker = segmentPicker()
@@ -144,39 +144,35 @@ struct LCDownloadsView<SegmentPicker: View>: View {
                     .padding(.horizontal)
 
                     // One card per package, in the
-                    // sources segment's card style.
+                    // sources segment's card style. The
+                    // card's actions live in its long-press
+                    // menu (Ann 2026-11-28: the swipe actions
+                    // went away so the segments can page by
+                    // swiping; the menu carries 分享安装包 —
+                    // complete packages only, a partial file
+                    // has nothing to share — and 删除安装包,
+                    // which still asks first).
                     VStack(spacing: 12) {
                         ForEach(visiblePackages) { record in
-                            LCSwipeActionsRow(rowID: record.id, openRowID: $openRowID, canShare: record.isComplete, onShare: {
-                                packageToShare = record
-                            }, onDelete: {
-                                requestDelete(record)
-                            }) {
-                                card(for: record)
-                            }
+                            card(for: record)
+                                .contextMenu {
+                                    if record.isComplete {
+                                        Button {
+                                            packageToShare = record
+                                        } label: {
+                                            Label("lc.downloads.share".loc, systemImage: "square.and.arrow.up")
+                                        }
+                                    }
+                                    Button(role: .destructive) {
+                                        requestDelete(record)
+                                    } label: {
+                                        Label("lc.downloads.delete".loc, systemImage: "trash")
+                                    }
+                                }
                         }
                     }
                     .padding(.horizontal)
                 }
-            }
-        }
-        .onTapGesture {
-            // Taps that land on no control close an open
-            // row (Ann 2026-11-27: in the open state,
-            // tapping anywhere but the revealed buttons
-            // resets the row). The catcher hangs on the
-            // SHELL, not on the content column: the empty
-            // stretch below the last card belongs to the
-            // shell's scroll area, and a catcher on the
-            // column alone left that whole region deaf
-            // (Ann 2026-11-27, on device: gaps between
-            // cards reset the row, the blank below them
-            // did not). Taps on a row itself are caught
-            // by the row's own overlay first; taps on the
-            // revealed buttons still act; scrolls and
-            // swipes are drags, never taps, so they pass.
-            if openRowID != nil {
-                openRowID = nil
             }
         }
         .alert("lc.downloads.confirmInstall %@".localizeWithFormat(packageToInstall?.appName ?? ""), isPresented: $showInstallConfirm) {
@@ -215,16 +211,6 @@ struct LCDownloadsView<SegmentPicker: View>: View {
         }
         .sheet(item: $packageToShare) { record in
             ActivityViewController(activityItems: [store.fileURL(for: record)])
-        }
-        .onDisappear {
-            // Leaving resets any open row (Ann
-            // 2026-11-27: tapping another page's buttons
-            // counts as tapping elsewhere). Segment
-            // switches destroy this view outright, so the
-            // rows are rebuilt shut regardless; this
-            // covers tab switches, which keep the view
-            // alive underneath.
-            openRowID = nil
         }
     }
 
@@ -379,258 +365,5 @@ struct LCDownloadsView<SegmentPicker: View>: View {
 
     static func formatSize(_ bytes: Int64) -> String {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-}
-
-/// A downloads row with swipe actions on both sides —
-/// the scroll-view stand-in for List's .swipeActions
-/// (stage-3 refactor, Ann approved the plan 2026-11-26):
-/// swipe left for delete, swipe right for share (Ann
-/// 2026-11-27; share is only offered on complete
-/// packages — a partial file has nothing to share). Both
-/// buttons are the same liquid-glass circle, trash on
-/// the right, share glyph on the left — no red block
-/// (Ann 2026-11-27: the red rectangle is gone, and with
-/// it the need to clip the row so the block's corners
-/// looked round). The card's long-press menu went away
-/// the same day: the swipes carry its actions now.
-///
-/// The drag claims the row only when it is clearly
-/// horizontal (width past 1.5× the height), so vertical
-/// scrolling keeps the row; the row only ever settles
-/// open on a side or shut — nothing fires from the swipe
-/// itself (Ann 2026-11-27: the hard-swipe full swipe
-/// went, it was too easy to trigger by accident) — and
-/// tapping an open row closes it instead of acting.
-///
-/// The sliding layer's offset is a single stored value
-/// driven directly by the drag (Ann 2026-11-27: the old
-/// computed offset — base + delta, re-derived from
-/// isOpen whenever the drag state flipped — jumped when
-/// the drag was claimed and snapped instead of springing
-/// on release, so the card felt like it was not
-/// following the finger). The drag now runs simultaneous
-/// with the scroll view's pan, the translation at claim
-/// time is subtracted so motion starts from zero, and
-/// settling animates the same stored offset the finger
-/// was driving.
-private struct LCSwipeActionsRow<Content: View>: View {
-    let rowID: LCDownloadedPackage.ID
-    @Binding var openRowID: LCDownloadedPackage.ID?
-    let canShare: Bool
-    let onShare: () -> Void
-    let onDelete: () -> Void
-    @ViewBuilder let content: () -> Content
-
-    /// The sliding layer's live x offset: 0 closed,
-    /// +actionWidth open on the share side, -actionWidth
-    /// on the delete side. The one source of truth, while
-    /// dragging and while settled alike.
-    @State private var offset: CGFloat = 0
-    private enum DragIntent {
-        case undecided, horizontal, vertical
-    }
-    @State private var dragIntent: DragIntent = .undecided
-    /// Offset the current drag started from (0 or
-    /// ±actionWidth — simply the settled offset, since
-    /// the stored offset IS the settled position),
-    /// captured when the drag is claimed.
-    @State private var dragStartOffset: CGFloat = 0
-    /// Finger travel at claim time: subtracted from the
-    /// live translation so the card starts moving from
-    /// exactly where it sits instead of jumping by the
-    /// claim distance.
-    @State private var dragClaimDelta: CGFloat = 0
-
-    private let actionWidth: CGFloat = 78
-
-    private var isOpen: Bool {
-        openRowID == rowID
-    }
-
-    var body: some View {
-        ZStack {
-            HStack(spacing: 0) {
-                if canShare {
-                    actionButton(systemImage: "square.and.arrow.up", glyphColor: .primary) {
-                        onShare()
-                        close()
-                    }
-                }
-                Spacer()
-                actionButton(role: .destructive, systemImage: "trash", glyphColor: .red) {
-                    onDelete()
-                    // Reset on tap like the share button
-                    // does (Ann 2026-11-27, on device: the
-                    // row used to hang open behind the delete
-                    // confirmation and only reset once the
-                    // alert was answered — a leftover
-                    // asymmetry, not a design). Confirming
-                    // removes the row anyway; cancelling
-                    // leaves it closed.
-                    close()
-                }
-            }
-
-            ZStack {
-                content()
-                if isOpen {
-                    // An open row's next tap closes it; it
-                    // must not fall through to the row's own
-                    // install / resume action.
-                    Rectangle()
-                        .fill(Color.clear)
-                        .contentShape(Rectangle())
-                        .onTapGesture { close() }
-                } else if openRowID != nil {
-                    // Another row is open: a tap on this
-                    // row closes that one instead of
-                    // acting (Ann 2026-11-27: in the open
-                    // state, tapping anywhere but the
-                    // revealed buttons resets the row) —
-                    // the open row glides shut through its
-                    // own openRowID change handler.
-                    Rectangle()
-                        .fill(Color.clear)
-                        .contentShape(Rectangle())
-                        .onTapGesture { openRowID = nil }
-                }
-            }
-            // Opaque, and it slides WITH the card: the
-            // card's tint is a 50% wash — on the sources
-            // page that blends with the page behind it, but
-            // here the action buttons sit behind the card
-            // and bled straight through until the sliding
-            // layer carried the page's own color
-            // (Ann 2026-11-26, on device).
-            .background(Color(uiColor: UIColor.systemBackground))
-            .offset(x: offset)
-            .simultaneousGesture(rowDrag)
-        }
-        .onChange(of: openRowID) { newValue in
-            // Another row opened (or the open state was
-            // cleared elsewhere): glide shut instead of
-            // snapping.
-            if newValue != rowID, offset != 0 {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                    offset = 0
-                }
-            }
-        }
-    }
-
-    /// One glass-circle action button, 54pt in a
-    /// full-height 78pt cell — the same on both sides.
-    private func actionButton(role: ButtonRole? = nil, systemImage: String, glyphColor: Color, action: @escaping () -> Void) -> some View {
-        Button(role: role, action: action) {
-            ZStack {
-                if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
-                    Circle()
-                        .fill(Color.clear)
-                        .glassEffect(.regular.interactive(true), in: Circle())
-                } else {
-                    Circle()
-                        .fill(Color(uiColor: UIColor.secondarySystemBackground))
-                }
-                Image(systemName: systemImage)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(glyphColor)
-            }
-            .frame(width: 54, height: 54)
-        }
-        .buttonStyle(.plain)
-        .frame(width: actionWidth)
-        .frame(maxHeight: .infinity)
-    }
-
-    private func close() {
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-            offset = 0
-            openRowID = nil
-        }
-    }
-
-    private var rowDrag: some Gesture {
-        DragGesture(minimumDistance: 4)
-            .onChanged { value in
-                if dragIntent == .undecided {
-                    let w = abs(value.translation.width)
-                    let h = abs(value.translation.height)
-                    if w > 6, w > h * 1.5 {
-                        dragIntent = .horizontal
-                        dragStartOffset = offset
-                        dragClaimDelta = value.translation.width
-                    } else if h > 6, h > w {
-                        dragIntent = .vertical
-                    }
-                }
-                guard dragIntent == .horizontal else { return }
-                let traveled = dragStartOffset + value.translation.width - dragClaimDelta
-                // The pull stops a short elastic tail past
-                // the open position (Ann 2026-11-27): with
-                // no full swipe out there to reach for, the
-                // travel ends where the button is.
-                var clamped = min(max(traveled, -actionWidth - 14), canShare ? actionWidth + 14 : 0)
-                // A drag that starts from an open row is a
-                // closing drag: it stops at shut and never
-                // crosses into the other side's buttons
-                // within the same gesture (Ann 2026-11-27,
-                // on device: swiping an open row back
-                // overshot easily and exposed the opposite
-                // button). Opening the other side takes a
-                // fresh swipe from shut.
-                if dragStartOffset > 0 {
-                    clamped = max(clamped, 0)
-                } else if dragStartOffset < 0 {
-                    clamped = min(clamped, 0)
-                }
-                offset = clamped
-            }
-            .onEnded { value in
-                defer { dragIntent = .undecided }
-                guard dragIntent == .horizontal else { return }
-                // Settle by where the finger was HEADED
-                // (Ann 2026-11-27, shorter travel): the
-                // drag's predicted end, run through the
-                // same start-offset math and clamp as the
-                // live offset. A slow drag predicts about
-                // its own position — past half the button
-                // stays open, as before. A quick flick
-                // predicts well ahead of the finger, so a
-                // short flick opens (or closes) the row
-                // without travelling the whole distance.
-                // The prediction may only reinforce the
-                // side the row is already on — never pull
-                // it across to the other side by itself.
-                var predicted = min(max(dragStartOffset + value.predictedEndTranslation.width - dragClaimDelta, -actionWidth - 14), canShare ? actionWidth + 14 : 0)
-                // The prediction is pinned to the starting
-                // side too: a closing flick's momentum must
-                // not re-open the other side on release.
-                if dragStartOffset > 0 {
-                    predicted = max(predicted, 0)
-                } else if dragStartOffset < 0 {
-                    predicted = min(predicted, 0)
-                }
-                let decision: CGFloat
-                if offset <= 0, predicted <= 0 {
-                    decision = min(offset, predicted)
-                } else if offset >= 0, predicted >= 0 {
-                    decision = max(offset, predicted)
-                } else {
-                    decision = offset
-                }
-                let target: CGFloat
-                if decision < -actionWidth / 2 {
-                    target = -actionWidth
-                } else if canShare, decision > actionWidth / 2 {
-                    target = actionWidth
-                } else {
-                    target = 0
-                }
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                    offset = target
-                }
-                openRowID = target != 0 ? rowID : nil
-            }
     }
 }

@@ -90,31 +90,31 @@ struct LCSourcesView: View {
 
     var body: some View {
         NavigationView {
-            // The three segments are pages of one paging
-            // tab view (Ann 2026-11-28): a horizontal swipe
-            // anywhere moves between them, and the
-            // segmented picker riding at the top of each
-            // page drives the same selection. This is why
-            // the downloads cards gave up their swipe
-            // actions — the two horizontal drags would
-            // have fought. The downloads page exists only
-            // while it is enabled in Settings; if it goes
-            // away under the current selection, the
+            // Instant switching, no paging (Ann
+            // 2026-11-29, on device): a paging tab view
+            // was tried for a day — each page carries its
+            // own picker as its first row, so a swipe set
+            // all three pickers sliding sideways with the
+            // pages, which read as broken. With a plain
+            // swap the incoming segment's picker lands at
+            // the same coordinates the outgoing one's
+            // left, so the picker reads as pinned. The
+            // downloads page exists only while it is
+            // enabled in Settings; if it goes away under
+            // the current selection, the
             // downloadsPageEnabled onChange below moves
             // the selection back to the software page.
-            TabView(selection: $selectedSegment) {
-                sourcesScrollView
-                    .tag(0)
-                updatesScrollView
-                    .tag(1)
-                if downloadsPageEnabled {
+            Group {
+                if selectedSegment == 2 && downloadsPageEnabled {
                     LCDownloadsView {
                         segmentPicker
                     }
-                    .tag(2)
+                } else if selectedSegment == 1 {
+                    updatesScrollView
+                } else {
+                    sourcesScrollView
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
             .navigationTitle("lc.tabView.sources".loc)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

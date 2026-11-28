@@ -329,14 +329,17 @@ struct LCSourcesView: View {
         }
     }
 
-    /// Shown in the sources and updates segments when no
-    /// source has been added yet.
-    private var emptySourcesView: some View {
+    /// The shared empty-state template for the sources
+    /// segments (Ann 2026-11-27/28): a 48pt secondary icon
+    /// over centered secondary text. Every empty state in
+    /// this view goes through here so they all look the
+    /// same; call sites add the top padding.
+    private func emptyStateView(systemImage: String, textKey: String) -> some View {
         VStack(spacing: 12) {
-            Image(systemName: "link.badge.plus")
+            Image(systemName: systemImage)
                 .font(.system(size: 48))
                 .foregroundColor(.secondary)
-            Text("lc.sources.empty".loc)
+            Text(textKey.loc)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
         }
@@ -365,15 +368,11 @@ struct LCSourcesView: View {
             segmentPicker
         } content: {
             if viewModel.sources.isEmpty {
-                emptySourcesView
+                emptyStateView(systemImage: "link.badge.plus", textKey: "lc.sources.empty")
                     .padding(.top, 48)
             } else if viewModel.enabledSources.isEmpty {
-                Text("lc.sources.allDisabled".loc)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
+                emptyStateView(systemImage: "switch.2", textKey: "lc.sources.allDisabled")
                     .padding(.top, 48)
-                    .padding(.horizontal)
             } else if isFiltering(sourcesSearchContext) {
                 sourcesSearchResultsRows
             } else {
@@ -383,11 +382,8 @@ struct LCSourcesView: View {
                     if let source = item.source {
                         let apps = displayedApps(source.apps, for: item)
                         if apps.isEmpty {
-                            Text("lc.sources.section.noApps".loc)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal)
+                            emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
+                                .padding(.top, 48)
                         } else {
                             ForEach(apps) { app in
                                 sourceAppBanner(app: app, source: source, inUpdatesTab: false)
@@ -410,14 +406,8 @@ struct LCSourcesView: View {
                             .padding(.horizontal)
                     }
                     if totalSourceAppsCount == 0 {
-                        VStack(spacing: 8) {
-                            Text("lc.sources.section.noApps".loc)
-                                .foregroundStyle(.gray)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 160, alignment: .center)
-                        .padding(.horizontal)
+                        emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
+                            .padding(.top, 48)
                     }
                 } else {
                     // Source order: each source's error card
@@ -434,14 +424,8 @@ struct LCSourcesView: View {
                         }
                     }
                     if totalSourceAppsCount == 0 {
-                        VStack(spacing: 8) {
-                            Text("lc.sources.section.noApps".loc)
-                                .foregroundStyle(.gray)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 160, alignment: .center)
-                        .padding(.horizontal)
+                        emptyStateView(systemImage: "tray", textKey: "lc.sources.section.noApps")
+                            .padding(.top, 48)
                     }
                 }
             }
@@ -618,11 +602,8 @@ struct LCSourcesView: View {
     private var sourcesSearchResultsRows: some View {
         let results = sourcesSearchResults
         if results.isEmpty {
-            Text("lc.sources.search.noResults".loc)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 40)
-                .padding(.horizontal)
+            emptyStateView(systemImage: "magnifyingglass", textKey: "lc.sources.search.noResults")
+                .padding(.top, 48)
         } else {
             ForEach(results, id: \.app.id) { pair in
                 sourceAppBanner(app: pair.app, source: pair.source, inUpdatesTab: false)
@@ -642,7 +623,7 @@ struct LCSourcesView: View {
             segmentPicker
         } content: {
             if viewModel.sources.isEmpty {
-                emptySourcesView
+                emptyStateView(systemImage: "link.badge.plus", textKey: "lc.sources.empty")
                     .padding(.top, 48)
             } else if updatableApps.isEmpty {
                 // The downloads segment's empty-state

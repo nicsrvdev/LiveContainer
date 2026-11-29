@@ -664,7 +664,6 @@ class AppInfoProvider {
         strip.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         strip.iconSize = adaptiveIconSize
         strip.isOnRightSide = handle.isOnRightSide
-        strip.useLiquidGlass = SharedModel.isLiquidGlassEnabled
         // The ribbon centres on the handle, clamped so
         // its visible stops always fit on screen even
         // when the handle is parked near a corner.
@@ -2749,12 +2748,23 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
                 let vertical = abs(translation.y)
                 // A pull that turns into a big vertical
                 // slide becomes a move after all (Weizhu
-                // converts the same way): the session is
+                // converts the same way) — but only while
+                // the pull is still shallow. Weizhu's pull
+                // only opens its drawer; selection there
+                // is a separate gesture, so its conversion
+                // can watch the whole pull. Here the same
+                // drag goes on to slide through the stops,
+                // where long vertical travel is the norm:
+                // past half the summon travel the drag
+                // belongs to the switcher until it ends
+                // (Ann's first device test: conversions
+                // kept cutting her slides off mid-way).
+                // In the shallow window the session is
                 // cancelled and this same drag takes the
                 // handle over from where it stands — the
                 // spent travel becomes the move's base,
                 // so the handle does not jump.
-                if vertical > 38, vertical > inward * 1.4 {
+                if inward < 24, vertical > 38, vertical > inward * 1.4 {
                     onQuickSwitch?(.cancelled, translation, .zero)
                     dragBase = translation
                     dragStartCenter = center
@@ -2835,26 +2845,25 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
 
 /// The handle's quick switcher ribbon (Ann 2026-11-30):
 /// the running apps' icons on a shallow arc at the
-/// screen edge, summoned by long-pressing the hidden
-/// dock's handle. Modelled on the macOS Dock's
-/// magnification: the icon at the centre is the
-/// largest, its two neighbours are smaller and
+/// screen edge, pulled out of the hidden dock's
+/// handle by an inward swipe. Modelled on the macOS
+/// Dock's magnification: the icon at the centre is
+/// the largest, its two neighbours are smaller and
 /// translucent, anything further has faded out
 /// entirely — only three stops are ever really
 /// visible. The arc is SHALLOW (the centre stop sits
-/// about 12pt further in from the edge than the ends):
-/// her first sketch's deep arc was cut back to the
-/// Dock's gentle wave at her word. A glass block —
-/// the one Weizhu's single-column layout pads the
-/// selected icon with on a long press — cushions the
+/// about 12pt further in from the edge than the
+/// ends): her first sketch's deep arc was cut back
+/// to the Dock's gentle wave at her word. A lens in
+/// Weizhu's single-column construction lies over the
 /// centre stop, with the highlighted app's name in a
-/// chip beside it. The block and the chip stay at the
+/// chip beside it. The lens and the chip stay at the
 /// centre while the icons travel through them: the
-/// finger's drag scrolls the ribbon, it does not drag
-/// the block. Pure display: this view takes no
-/// touches; the handle's long-press recognizer drives
-/// it through the manager, which feeds it every value
-/// it needs (icon size, side, material, centre).
+/// finger's drag scrolls the ribbon, it does not
+/// drag the lens. Pure display: this view takes no
+/// touches; the handle's pan recognizer drives it
+/// through the manager, which feeds it every value
+/// it needs (icon size, side, centre).
 private final class LCDockQuickSwitchView: UIView {
     struct Item {
         let name: String
@@ -2867,11 +2876,6 @@ private final class LCDockQuickSwitchView: UIView {
     /// The dock's icon size, fed by the manager.
     var iconSize: CGFloat = 54
     var isOnRightSide = true
-    /// Liquid glass where the dock uses it, fed by the
-    /// manager like the handle's.
-    var useLiquidGlass = false {
-        didSet { if useLiquidGlass != oldValue { applyBlockMaterial() } }
-    }
     /// The centre stop's Y in this view's coordinates,
     /// fed by the manager (the handle's centre, clamped
     /// there so the ribbon always fits on screen).
@@ -2882,8 +2886,10 @@ private final class LCDockQuickSwitchView: UIView {
     /// manager's parent uses (this view fills it).
     var highlightRect: CGRect { glassBlock.frame }
 
-    private let glassBlock = UIVisualEffectView()
-    private let glassTint = UIView()
+    private let glassBlock = UIView()
+    private let glassRim = CAGradientLayer()
+    private let glassRimRing = CAShapeLayer()
+    private var glassBlockSize: CGFloat = 0
     private let nameChip = UIView()
     private let nameLabel = UILabel()
     private var itemViews: [UIView] = []
@@ -2896,15 +2902,34 @@ private final class LCDockQuickSwitchView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        glassBlock.clipsToBounds = true
-        // The lens's bright rim (Ann 2026-11-30, after
-        // Weizhu's scrub lens): a hairline of light
-        // around the glass is what makes it read as a
-        // magnifier rather than a plate. Same white and
-        // width as the handle's own rim.
-        glassBlock.layer.borderColor = UIColor.white.withAlphaComponent(0.35).cgColor
-        glassBlock.layer.borderWidth = 1
-        glassBlock.contentView.addSubview(glassTint)
+        // The lens is Weizhu's construction, verbatim
+        // in spirit (Ann 2026-11-30, after two builds
+        // of system glass read wrong on her device —
+        // an effect view over the dimmed stage samples
+        // mostly darkness and comes out flat): no
+        // effect view at all, just a translucent white
+        // fill, a gradient bright rim and a soft
+        // shadow. That is what makes it read as a
+        // liquid-glass magnifier on any backdrop, on
+        // any system version.
+        glassBlock.backgroundColor = UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor.white.withAlphaComponent(0.16)
+                : UIColor.white.withAlphaComponent(0.26)
+        }
+        glassBlock.layer.shadowColor = UIColor.black.cgColor
+        glassBlock.layer.shadowOpacity = 0.18
+        glassBlock.layer.shadowRadius = 8
+        glassBlock.layer.shadowOffset = CGSize(width: 0, height: 2)
+        glassRim.colors = [UIColor.white.withAlphaComponent(0.9).cgColor,
+                           UIColor.white.withAlphaComponent(0.2).cgColor]
+        glassRim.startPoint = CGPoint(x: 0.5, y: 0)
+        glassRim.endPoint = CGPoint(x: 0.5, y: 1)
+        glassRimRing.fillColor = UIColor.clear.cgColor
+        glassRimRing.strokeColor = UIColor.black.cgColor
+        glassRimRing.lineWidth = 0.9
+        glassRim.mask = glassRimRing
+        glassBlock.layer.addSublayer(glassRim)
         addSubview(glassBlock)
         nameChip.backgroundColor = UIColor(white: 0, alpha: 0.45)
         nameChip.layer.cornerRadius = 8
@@ -2912,25 +2937,10 @@ private final class LCDockQuickSwitchView: UIView {
         nameLabel.textColor = .white
         nameChip.addSubview(nameLabel)
         addSubview(nameChip)
-        applyBlockMaterial()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
-
-    /// The block's material: the handle's recipe,
-    /// exactly — plain liquid glass where the dock
-    /// uses it, the frosted blur with its white tint
-    /// below that.
-    private func applyBlockMaterial() {
-        if #available(iOS 26.0, *), useLiquidGlass {
-            glassBlock.effect = UIGlassEffect(style: .regular)
-            glassTint.backgroundColor = .clear
-        } else {
-            glassBlock.effect = UIBlurEffect(style: .systemUltraThinMaterialLight)
-            glassTint.backgroundColor = UIColor.white.withAlphaComponent(0.35)
-        }
-    }
 
     private func rebuildItemViews() {
         itemViews.forEach { $0.removeFromSuperview() }
@@ -2949,11 +2959,12 @@ private final class LCDockQuickSwitchView: UIView {
             addSubview(container)
             return container
         }
-        // The lens pads UNDER the icons, like the
-        // Dock's (Ann 2026-11-30, correcting the first
-        // build, which laid it over them and frosted
-        // them): the icons stay crisp on top of the
-        // glass. Only the name chip rides above.
+        // The lens lies OVER the icons, like a
+        // magnifier over what it magnifies (Ann
+        // 2026-11-30 — the under-icon pad of the
+        // second build was not the lens she meant).
+        // Only the name chip rides above it.
+        bringSubviewToFront(glassBlock)
         bringSubviewToFront(nameChip)
         lastNamedIndex = -1
     }
@@ -3014,16 +3025,27 @@ private final class LCDockQuickSwitchView: UIView {
                 imageView.image = items[index].icon
             }
         }
-        // The glass block pads the centre stop: the
-        // biggest icon plus a margin all round, at the
-        // arc's deepest point.
+        // The lens pads the centre stop: the biggest
+        // icon plus a margin all round, at the arc's
+        // deepest point. Its corner is Weizhu's lens
+        // radius (height × 0.34, continuous curve); the
+        // rim ring is re-cut only when the size changes.
         let blockSize = maxIcon + 16
         glassBlock.bounds = CGRect(x: 0, y: 0, width: blockSize, height: blockSize)
         glassBlock.center = CGPoint(
             x: isOnRightSide ? restCenterX - 12 : restCenterX + 12,
             y: centerY)
-        glassBlock.layer.cornerRadius = blockSize * 0.27
-        glassTint.frame = glassBlock.bounds
+        let radius = blockSize * 0.34
+        glassBlock.layer.cornerRadius = radius
+        glassBlock.layer.cornerCurve = .continuous
+        if glassBlockSize != blockSize {
+            glassBlockSize = blockSize
+            glassRim.frame = glassBlock.bounds
+            glassRimRing.frame = glassBlock.bounds
+            glassRimRing.path = UIBezierPath(
+                roundedRect: glassBlock.bounds.insetBy(dx: 0.45, dy: 0.45),
+                cornerRadius: max(radius - 0.45, 0)).cgPath
+        }
         // The name follows the nearest stop, changing
         // only when the highlight steps.
         let nearest = Int(newPosition.rounded())

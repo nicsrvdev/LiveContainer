@@ -12,6 +12,27 @@ BOOL launchURLProcessed = NO;
 __attribute__((constructor))
 static void UIKitGuestHooksInit() {
     if(!NSUserDefaults.lcGuestAppId) return;
+    // The single-task guest's home handle (Ann
+    // 2026-11-30): watch for a window becoming key —
+    // the notification fires for scene-based and
+    // old-style apps alike, unlike the makeKeyAndVisible
+    // swizzle elsewhere in this file, which is only
+    // installed for old-style delegates (its first
+    // device test found no handle for exactly that
+    // reason). The bridge class exists only in the
+    // main app process, so in a multitask guest (a
+    // LiveProcess process) this stays inert; the
+    // bridge itself refuses a second install.
+    if(!NSUserDefaults.isLiveProcess) {
+        [[NSNotificationCenter defaultCenter] addObserverForName:UIWindowDidBecomeKeyNotification
+            object:nil queue:[NSOperationQueue mainQueue]
+            usingBlock:^(NSNotification *note) {
+                Class bridge = NSClassFromString(@"LCSingleTaskHandleBridge");
+                if(bridge && [note.object isKindOfClass:UIWindow.class]) {
+                    [bridge performSelector:@selector(installIntoWindow:) withObject:note.object];
+                }
+            }];
+    }
     swizzle(UIApplication.class, @selector(_applicationOpenURLAction:payload:origin:), @selector(hook__applicationOpenURLAction:payload:origin:));
     swizzle(UIApplication.class, @selector(_connectUISceneFromFBSScene:transitionContext:), @selector(hook__connectUISceneFromFBSScene:transitionContext:));
     swizzle(UIApplication.class, @selector(openURL:options:completionHandler:), @selector(hook_openURL:options:completionHandler:));
@@ -755,17 +776,6 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 - (void)hook_makeKeyAndVisible {
     [self updateWindowScene];
     [self hook_makeKeyAndVisible];
-    // The single-task guest's home handle (Ann
-    // 2026-11-30): the bridge class exists only in the
-    // main app process, and these hooks run only inside
-    // a guest, so this can only land in a single-task
-    // guest — a multitask guest (a LiveProcess process)
-    // finds no such class and skips it. The bridge
-    // itself refuses a second install.
-    Class bridge = NSClassFromString(@"LCSingleTaskHandleBridge");
-    if(bridge) {
-        [bridge performSelector:@selector(installIntoWindow:) withObject:self];
-    }
 }
 - (void)hook_makeKeyWindow {
     [self updateWindowScene];

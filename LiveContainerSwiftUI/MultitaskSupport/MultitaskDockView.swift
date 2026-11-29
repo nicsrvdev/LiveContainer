@@ -3192,21 +3192,13 @@ private final class LCDockQuickSwitchView: UIView {
             nameLabel.sizeToFit()
             let chipWidth = nameLabel.bounds.width + 16
             let chipHeight: CGFloat = 26
-            // The name changes instantly; the chip's
-            // width glides to fit it — a chip that
-            // jumps wider or narrower with every step
-            // flickers at the edge of vision (Ann
-            // 2026-11-30).
-            UIView.animate(withDuration: 0.18, delay: 0,
-                           options: [.beginFromCurrentState, .curveEaseOut]) {
-                nameChip.bounds = CGRect(x: 0, y: 0, width: chipWidth, height: chipHeight)
-                nameChip.center = CGPoint(
-                    x: isOnRightSide
-                        ? glassBlock.frame.minX - 10 - chipWidth / 2
-                        : glassBlock.frame.maxX + 10 + chipWidth / 2,
-                    y: centerY)
-                nameLabel.center = CGPoint(x: chipWidth / 2, y: chipHeight / 2)
-            }
+            nameChip.bounds = CGRect(x: 0, y: 0, width: chipWidth, height: chipHeight)
+            nameChip.center = CGPoint(
+                x: isOnRightSide
+                    ? glassBlock.frame.minX - 10 - chipWidth / 2
+                    : glassBlock.frame.maxX + 10 + chipWidth / 2,
+                y: centerY)
+            nameLabel.center = CGPoint(x: chipWidth / 2, y: chipHeight / 2)
         }
     }
 }

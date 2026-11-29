@@ -618,33 +618,51 @@ class AppInfoProvider {
         let raw = Double(quickSwitchStartIndex) - Double(travel.y) / 80
         let clamped = min(max(raw, 0), Double(quickSwitchStops.count - 1))
         strip.layoutItems(position: clamped)
-        // The crown's teeth (Ann 2026-11-30): a faint
-        // soft click every ~12pt of slide, like the
-        // ratchet under a Digital Crown — the slide
-        // itself is textured, not just its landings.
-        if abs(travel.y - quickSwitchLastRatchetY) >= 12 {
-            quickSwitchLastRatchetY = travel.y
-            quickSwitchRatchetFeedback?.impactOccurred(intensity: 0.35)
-        }
         let step = Int(clamped.rounded())
-        if step != quickSwitchLastStep {
-            quickSwitchLastStep = step
-            quickSwitchSelectionFeedback?.selectionChanged()
+        // Haptics start only once the pull is fully in
+        // (Ann 2026-11-30: summoning must not vibrate —
+        // a diagonal pull's vertical drift was ticking
+        // teeth, steps and end-stops before the ribbon
+        // was even out). The step is still tracked
+        // silently: it is the release's commit target,
+        // haptic or not. And everything is turned way
+        // down, crown-grade — the Watch's detents are
+        // barely-there ticks, and the old ones were,
+        // her word, too loud.
+        if progress >= 1 {
+            // The crown's teeth: a faint soft click
+            // every ~12pt of slide, like the ratchet
+            // under a Digital Crown — the slide itself
+            // is textured, not just its landings.
+            if abs(travel.y - quickSwitchLastRatchetY) >= 12 {
+                quickSwitchLastRatchetY = travel.y
+                quickSwitchRatchetFeedback?.impactOccurred(intensity: 0.15)
+            }
+            if step != quickSwitchLastStep {
+                quickSwitchSelectionFeedback?.selectionChanged()
+            }
+            // Pushing against either end ticks a
+            // little firmer, once per arrival.
+            if raw < 0 {
+                if !quickSwitchPastStart {
+                    quickSwitchPastStart = true
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.55)
+                }
+            } else { quickSwitchPastStart = false }
+            if raw > Double(quickSwitchStops.count - 1) {
+                if !quickSwitchPastEnd {
+                    quickSwitchPastEnd = true
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.55)
+                }
+            } else { quickSwitchPastEnd = false }
+        } else {
+            // Keep the ratchet's baseline on the finger
+            // so the first tooth after the pull
+            // completes is a full 12pt away, not a
+            // burst.
+            quickSwitchLastRatchetY = travel.y
         }
-        // Pushing against either end ticks harder,
-        // once per arrival.
-        if raw < 0 {
-            if !quickSwitchPastStart {
-                quickSwitchPastStart = true
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            }
-        } else { quickSwitchPastStart = false }
-        if raw > Double(quickSwitchStops.count - 1) {
-            if !quickSwitchPastEnd {
-                quickSwitchPastEnd = true
-                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            }
-        } else { quickSwitchPastEnd = false }
+        quickSwitchLastStep = step
     }
 
     private func beginQuickSwitch() {

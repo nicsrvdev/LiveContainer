@@ -30079,6 +30079,29 @@
         }
       }
     },
+    "lc.settings.sideSwipeQuickSwitch" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Side-Swipe Quick Switch"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "侧滑速切"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "側滑速切"
+          }
+        }
+      }
+    },
     "lc.settings.signer.desc" : {
       "extractionState" : "manual",
       "localizations" : {

@@ -755,6 +755,17 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 - (void)hook_makeKeyAndVisible {
     [self updateWindowScene];
     [self hook_makeKeyAndVisible];
+    // The single-task guest's home handle (Ann
+    // 2026-11-30): the bridge class exists only in the
+    // main app process, and these hooks run only inside
+    // a guest, so this can only land in a single-task
+    // guest — a multitask guest (a LiveProcess process)
+    // finds no such class and skips it. The bridge
+    // itself refuses a second install.
+    Class bridge = NSClassFromString(@"LCSingleTaskHandleBridge");
+    if(bridge) {
+        [bridge performSelector:@selector(installIntoWindow:) withObject:self];
+    }
 }
 - (void)hook_makeKeyWindow {
     [self updateWindowScene];

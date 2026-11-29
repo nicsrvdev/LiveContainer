@@ -392,6 +392,9 @@ class AppInfoProvider {
             // next collapsed, because the grip style was
             // only re-read as the handle appeared.
             self.hiddenHandle?.refreshGripColor()
+            // The side-swipe switch lands on the live
+            // handle at once, like the grip color.
+            self.hiddenHandle?.sideSwipeEnabled = self.sideSwipeQuickSwitchEnabled
             if self.isVisible {
                 self.updateDockFrame()
             }
@@ -495,15 +498,17 @@ class AppInfoProvider {
     // MARK: - Handle quick switcher
 
     /// The quick switcher session's pieces (Ann
-    /// 2026-11-30, her design end to end): long-pressing
-    /// the handle summons a three-icon ribbon on a
-    /// shallow arc at the handle's edge while the whole
-    /// stage dims by a fifth; sliding steps the
+    /// 2026-11-30, her design end to end): with the
+    /// side-swipe switch on, an inward pull on the
+    /// handle draws a three-icon ribbon out of the edge
+    /// under the finger, on a shallow arc, while the
+    /// whole stage dims by a fifth; sliding steps the
     /// highlight through the dock's own order with Home
-    /// as the last stop; releasing switches to the
-    /// highlighted stop. It replaces the handle's old
-    /// long-press jump to the previous app, which she
-    /// cancelled — the long press has this one job now.
+    /// as the last stop; releasing fully pulled-in
+    /// switches to the highlighted stop. The long-press
+    /// summon it first shipped with was hers to cancel
+    /// an hour later — press-and-hold read unfluent
+    /// next to one unbroken slide.
     private var quickSwitchView: LCDockQuickSwitchView?
     private var quickSwitchDim: UIView?
     /// (uuid, name) per stop; a nil uuid is Home.
@@ -512,51 +517,48 @@ class AppInfoProvider {
     private var quickSwitchLastStep = 0
     private var quickSwitchPastStart = false
     private var quickSwitchPastEnd = false
-    private var quickSwitchLightFeedback: UIImpactFeedbackGenerator?
+    /// The crown haptics (Ann 2026-11-30): a selection
+    /// tick when the highlight steps, and a soft
+    /// ratchet generator for the fine teeth in between.
+    private var quickSwitchSelectionFeedback: UISelectionFeedbackGenerator?
+    private var quickSwitchRatchetFeedback: UIImpactFeedbackGenerator?
+    private var quickSwitchLastRatchetY: CGFloat = 0
 
-    private func handleQuickSwitch(phase: LCQuickSwitchPhase, travel: CGPoint) {
+    /// The side-swipe switch, read live from the same
+    /// app-group key the Settings toggle writes.
+    private var sideSwipeQuickSwitchEnabled: Bool {
+        LCUtils.appGroupUserDefault.bool(forKey: "LCSideSwipeQuickSwitch")
+    }
+
+    /// How far in (pt) a pull must reach to count as
+    /// fully summoned: the release gate, and the travel
+    /// the reveal progress is measured over.
+    private var quickSwitchPullTravel: CGFloat { 48 }
+
+    private func handleQuickSwitch(phase: LCQuickSwitchPhase, travel: CGPoint, velocity: CGPoint) {
+        let onRight = hiddenHandle?.isOnRightSide ?? true
+        let inward = onRight ? -travel.x : travel.x
+        let progress = min(max(inward / quickSwitchPullTravel, 0), 1)
         switch phase {
         case .began:
             beginQuickSwitch()
+            // The same event's travel already counts
+            // (Ann 2026-11-30: no jump at the lock — the
+            // ribbon picks up from the distance the
+            // finger has already covered).
+            updateQuickSwitch(travel: travel, progress: progress)
         case .changed:
-            guard quickSwitchView != nil else { return }
-            // A slide toward the screen's centre cancels
-            // (Ann 2026-11-30): past 70pt in, the session
-            // is over and the release that follows is
-            // inert.
-            let inward = (hiddenHandle?.isOnRightSide ?? true) ? -travel.x : travel.x
-            if inward > 70 {
-                dismissQuickSwitch()
-                return
-            }
-            // One stop per 60pt of travel, counted on the
-            // TOTAL drag (Ann 2026-11-30): the finger may
-            // wander well off the ribbon and the steps
-            // keep counting.
-            let raw = Double(quickSwitchStartIndex) - Double(travel.y) / 60
-            let clamped = min(max(raw, 0), Double(quickSwitchStops.count - 1))
-            quickSwitchView?.layoutItems(position: clamped)
-            let step = Int(clamped.rounded())
-            if step != quickSwitchLastStep {
-                quickSwitchLastStep = step
-                quickSwitchLightFeedback?.impactOccurred()
-            }
-            // Pushing against either end ticks harder,
-            // once per arrival.
-            if raw < 0 {
-                if !quickSwitchPastStart {
-                    quickSwitchPastStart = true
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                }
-            } else { quickSwitchPastStart = false }
-            if raw > Double(quickSwitchStops.count - 1) {
-                if !quickSwitchPastEnd {
-                    quickSwitchPastEnd = true
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                }
-            } else { quickSwitchPastEnd = false }
+            updateQuickSwitch(travel: travel, progress: progress)
         case .ended:
             guard quickSwitchView != nil else { return }
+            // Released short of fully pulled in: the
+            // pull never committed — the ribbon settles
+            // back with the finger's own speed and
+            // nothing switches.
+            guard progress >= 1 else {
+                settleQuickSwitch(inwardVelocity: onRight ? -velocity.x : velocity.x)
+                return
+            }
             let stop = quickSwitchStops[quickSwitchLastStep]
             // The switched-to window grows out of the
             // glass block, like dock switches grow out of
@@ -575,8 +577,51 @@ class AppInfoProvider {
                 minimizeAllWindows()
             }
         case .cancelled:
-            dismissQuickSwitch()
+            settleQuickSwitch(inwardVelocity: 0)
         }
+    }
+
+    private func updateQuickSwitch(travel: CGPoint, progress: CGFloat) {
+        guard let strip = quickSwitchView else { return }
+        // The reveal follows the finger exactly: dim and
+        // ribbon both scale with the pull, so pulling
+        // back out retracts them the same way.
+        strip.setReveal(progress)
+        quickSwitchDim?.alpha = 0.20 * progress
+        // One stop per 60pt of travel, counted on the
+        // TOTAL drag (Ann 2026-11-30): the finger may
+        // wander well off the ribbon and the steps keep
+        // counting.
+        let raw = Double(quickSwitchStartIndex) - Double(travel.y) / 60
+        let clamped = min(max(raw, 0), Double(quickSwitchStops.count - 1))
+        strip.layoutItems(position: clamped)
+        // The crown's teeth (Ann 2026-11-30): a faint
+        // soft click every ~12pt of slide, like the
+        // ratchet under a Digital Crown — the slide
+        // itself is textured, not just its landings.
+        if abs(travel.y - quickSwitchLastRatchetY) >= 12 {
+            quickSwitchLastRatchetY = travel.y
+            quickSwitchRatchetFeedback?.impactOccurred(intensity: 0.35)
+        }
+        let step = Int(clamped.rounded())
+        if step != quickSwitchLastStep {
+            quickSwitchLastStep = step
+            quickSwitchSelectionFeedback?.selectionChanged()
+        }
+        // Pushing against either end ticks harder,
+        // once per arrival.
+        if raw < 0 {
+            if !quickSwitchPastStart {
+                quickSwitchPastStart = true
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            }
+        } else { quickSwitchPastStart = false }
+        if raw > Double(quickSwitchStops.count - 1) {
+            if !quickSwitchPastEnd {
+                quickSwitchPastEnd = true
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            }
+        } else { quickSwitchPastEnd = false }
     }
 
     private func beginQuickSwitch() {
@@ -647,18 +692,21 @@ class AppInfoProvider {
             }
         }
         strip.setIcon(Self.quickSwitchHomeIcon(size: adaptiveIconSize), at: stops.count - 1)
-        strip.alpha = 0
         parent.addSubview(strip)
         parent.bringSubviewToFront(handle)
         quickSwitchView = strip
         strip.layoutItems(position: Double(start))
-        let feedback = UIImpactFeedbackGenerator(style: .light)
-        feedback.prepare()
-        quickSwitchLightFeedback = feedback
-        UIView.animate(withDuration: 0.18) {
-            dim.alpha = 0.20
-            strip.alpha = 1
-        }
+        // No summon animation: the pull that follows
+        // drives the reveal from its own travel, in the
+        // same event that created the session.
+        strip.setReveal(0)
+        let selection = UISelectionFeedbackGenerator()
+        selection.prepare()
+        quickSwitchSelectionFeedback = selection
+        let ratchet = UIImpactFeedbackGenerator(style: .soft)
+        ratchet.prepare()
+        quickSwitchRatchetFeedback = ratchet
+        quickSwitchLastRatchetY = 0
     }
 
     private func dismissQuickSwitch() {
@@ -667,9 +715,47 @@ class AppInfoProvider {
         let dim = quickSwitchDim
         quickSwitchDim = nil
         quickSwitchStops = []
-        quickSwitchLightFeedback = nil
+        quickSwitchSelectionFeedback = nil
+        quickSwitchRatchetFeedback = nil
         UIView.animate(withDuration: 0.18, animations: {
-            strip.alpha = 0
+            strip.setReveal(0)
+            dim?.alpha = 0
+        }, completion: { _ in
+            strip.removeFromSuperview()
+            dim?.removeFromSuperview()
+        })
+    }
+
+    /// The uncommitted end of a pull (released short, or
+    /// the drag converted to a move): the ribbon springs
+    /// back into the edge carrying the finger's own
+    /// speed, so the retreat continues the motion
+    /// instead of restarting from a standstill (Ann
+    /// 2026-11-30: the joins must be smooth).
+    private func settleQuickSwitch(inwardVelocity: CGFloat) {
+        guard let strip = quickSwitchView else { return }
+        quickSwitchView = nil
+        let dim = quickSwitchDim
+        quickSwitchDim = nil
+        quickSwitchStops = []
+        quickSwitchSelectionFeedback = nil
+        quickSwitchRatchetFeedback = nil
+        let progress = strip.revealProgress
+        guard progress > 0.01 else {
+            strip.removeFromSuperview()
+            dim?.removeFromSuperview()
+            return
+        }
+        // Spring velocity in the animator's units (full
+        // distance per second): the finger's progress
+        // speed, signed toward closing, over the
+        // distance left to close.
+        let closingSpeed = -inwardVelocity / quickSwitchPullTravel
+        let springVelocity = min(max(closingSpeed / progress, -3), 3)
+        UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.85,
+                       initialSpringVelocity: springVelocity,
+                       options: [.beginFromCurrentState, .allowUserInteraction], animations: {
+            strip.setReveal(0)
             dim?.alpha = 0
         }, completion: { _ in
             strip.removeFromSuperview()
@@ -720,8 +806,8 @@ class AppInfoProvider {
         } else {
             handle = LCHiddenDockHandleView()
             handle.onExpand = { [weak self] in self?.expandDockFromHidden() }
-            handle.onQuickSwitch = { [weak self] phase, travel in
-                self?.handleQuickSwitch(phase: phase, travel: travel)
+            handle.onQuickSwitch = { [weak self] phase, travel, velocity in
+                self?.handleQuickSwitch(phase: phase, travel: travel, velocity: velocity)
             }
             handle.onMoveEnd = { [weak self] centerY, isOnRightSide in self?.moveHiddenDock(centerY: centerY, isOnRightSide: isOnRightSide) }
             hiddenHandle = handle
@@ -733,6 +819,7 @@ class AppInfoProvider {
         handle.isOnRightSide = isOnRightSide
         handle.dragVerticalMargin = Constants.dockVerticalMargin
         handle.useLiquidGlass = SharedModel.isLiquidGlassEnabled
+        handle.sideSwipeEnabled = sideSwipeQuickSwitchEnabled
         // The handle is the collapsed dock (Ann 2026-11-25):
         // the collapsed height, only the width is squeezed —
         // and it follows the dock's size when that is resized.
@@ -2174,7 +2261,7 @@ enum LCBreathingLightColor: String, CaseIterable {
 /// otherwise (Ann 2026-11-25, later: the two read as different
 /// materials side by side).
 /// The phases of the handle's quick-switch session,
-/// fed from its long-press recognizer to the manager.
+/// fed from its pan recognizer to the manager.
 enum LCQuickSwitchPhase {
     case began, changed, ended, cancelled
 }
@@ -2195,11 +2282,17 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
 
     /// A tap: expand the dock directly from the handle.
     var onExpand: (() -> Void)?
-    /// The quick switcher's session, driven by the long
-    /// press: began / changed / ended / cancelled, the
-    /// changed and ended calls carrying the finger's
-    /// travel from its press point (in the superview).
-    var onQuickSwitch: ((LCQuickSwitchPhase, CGPoint) -> Void)?
+    /// The quick switcher's session, driven by the pan
+    /// once it locks to an inward pull: began / changed /
+    /// ended / cancelled, carrying the finger's travel
+    /// from its drag start and, at the end, its velocity.
+    var onQuickSwitch: ((LCQuickSwitchPhase, CGPoint, CGPoint) -> Void)?
+    /// Side-swipe quick switch (Ann 2026-11-30), fed by
+    /// the manager from the Settings switch: on, an
+    /// inward drag on the handle is a quick-switch pull
+    /// instead of a move; off, the handle only taps and
+    /// drags, exactly as before the switcher existed.
+    var sideSwipeEnabled = false
     /// The handle was dropped and snapped: it rests at this
     /// center Y, on this side of the screen.
     var onMoveEnd: ((CGFloat, Bool) -> Void)?
@@ -2411,17 +2504,12 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     private let gripBottomSegment = UIView()
     private var idleTimer: Timer?
     private var dragStartCenter: CGPoint = .zero
-    private var dragMode: Int = 0 // 0 undecided, 2 move
-    /// The pan recognizer, kept so a quick-switch session
-    /// can suspend it: once the long press has summoned
-    /// the switcher, the slide belongs to the switcher,
-    /// not to a handle drag.
-    private weak var panGesture: UIPanGestureRecognizer?
-    /// Where the quick-switch press began (in the
-    /// superview): the long-press recognizer reports
-    /// locations, not translations, so the session's
-    /// travel is measured from here.
-    private var pressStartLocation: CGPoint = .zero
+    private var dragMode: Int = 0 // 0 undecided, 2 move, 3 quick-switch pull
+    /// The travel a converted drag (pull turned move)
+    /// had already spent when it changed its mind: the
+    /// move math runs on the travel past this point, so
+    /// the handle does not jump by the spent amount.
+    private var dragBase: CGPoint = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2452,26 +2540,21 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         clipView.layer.addSublayer(wallRimLayer)
         addSubview(clipView)
 
+        // One pan drives everything the handle does with
+        // a moving finger: a plain drag moves the handle,
+        // and with side-swipe quick switch on (Ann
+        // 2026-11-30), the pan's direction lock can make
+        // the same drag a quick-switch pull instead. The
+        // long-press summon this replaces was hers to
+        // cancel — she found press-and-hold unfluent next
+        // to one unbroken slide. The tap waits for the
+        // pan to fail, which a quick tap does at
+        // touch-up, so taps stay instant.
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.delegate = self
         addGestureRecognizer(pan)
-        panGesture = pan
-        // A long press summons the quick switcher and
-        // then tracks the finger's slide (Ann 2026-11-30,
-        // replacing the long-press jump to the previous
-        // app, which she cancelled). The recognizer's
-        // default 10pt movement allowance keeps it a
-        // genuine press-and-hold: any real move fails it
-        // first (a move needs more travel than the
-        // allowance), so it and the drag never overlap.
-        // The tap waits for it to fail, which a quick tap
-        // does at touch-up, so taps stay instant.
-        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
-        longPress.minimumPressDuration = 0.5
-        addGestureRecognizer(longPress)
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
         tap.require(toFail: pan)
-        tap.require(toFail: longPress)
         addGestureRecognizer(tap)
 
         // Suspension strips layer animations: rebuild the
@@ -2620,56 +2703,68 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         onExpand?()
     }
 
-    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-        let location = gesture.location(in: superview)
-        switch gesture.state {
-        case .began:
-            pressStartLocation = location
-            // The session owns the finger now: the pan
-            // must not start dragging the handle
-            // mid-slide.
-            panGesture?.isEnabled = false
-            onQuickSwitch?(.began, .zero)
-        case .changed:
-            onQuickSwitch?(.changed, CGPoint(
-                x: location.x - pressStartLocation.x,
-                y: location.y - pressStartLocation.y))
-        case .ended:
-            onQuickSwitch?(.ended, CGPoint(
-                x: location.x - pressStartLocation.x,
-                y: location.y - pressStartLocation.y))
-            panGesture?.isEnabled = true
-        case .cancelled, .failed:
-            onQuickSwitch?(.cancelled, .zero)
-            panGesture?.isEnabled = true
-        default:
-            break
-        }
-    }
-
-    /// The pan moves the handle freely (Ann 2026-11-25,
-    /// later): with the inward pull gone, the handle follows
-    /// the finger in every direction, inside the same
-    /// vertical bounds the dock itself is clamped to — where
-    /// it can be dragged is exactly where it can land, so the
-    /// sync after the drop never shifts it. On release it
+    /// The pan (Ann 2026-11-25, later; arbitration added
+    /// 2026-11-30): a move drag follows the finger in
+    /// every direction, inside the same vertical bounds
+    /// the dock itself is clamped to — where it can be
+    /// dragged is exactly where it can land, so the sync
+    /// after the drop never shifts it. On release it
     /// snaps magnetically to the nearest screen edge, and
-    /// only the landed snap is reported.
+    /// only the landed snap is reported. With side-swipe
+    /// quick switch on, the direction lock can claim the
+    /// drag for the switcher instead (mode 3 above).
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: superview)
         switch gesture.state {
         case .began:
             dragStartCenter = center
+            dragBase = .zero
             dragMode = 0
         case .changed:
-            if dragMode == 0, hypot(translation.x, translation.y) > 8 {
-                dragMode = 2
-                isFloating = true
-                // Leaving the edge: the root flares melt
-                // back into the pill.
-                animateOutline(toDocked: false, duration: 0.2)
+            if dragMode == 0 {
+                if sideSwipeEnabled {
+                    // The direction lock (Ann 2026-11-30,
+                    // Weizhu's FMBeadPanIntent thresholds,
+                    // which she asked to mirror): the
+                    // drag's first clear direction decides
+                    // what the drag IS — inward starts a
+                    // quick-switch pull, vertical starts a
+                    // move — and it stays that thing. A
+                    // merely diagonal start is neither yet
+                    // and keeps waiting.
+                    let inward = isOnRightSide ? -translation.x : translation.x
+                    let vertical = abs(translation.y)
+                    if inward >= 6, inward > vertical {
+                        dragMode = 3
+                        onQuickSwitch?(.began, translation, .zero)
+                    } else if vertical >= 8, vertical > inward * 1.2 {
+                        beginMoveDrag()
+                    }
+                } else if hypot(translation.x, translation.y) > 8 {
+                    beginMoveDrag()
+                }
+            }
+            if dragMode == 3 {
+                let inward = isOnRightSide ? -translation.x : translation.x
+                let vertical = abs(translation.y)
+                // A pull that turns into a big vertical
+                // slide becomes a move after all (Weizhu
+                // converts the same way): the session is
+                // cancelled and this same drag takes the
+                // handle over from where it stands — the
+                // spent travel becomes the move's base,
+                // so the handle does not jump.
+                if vertical > 38, vertical > inward * 1.4 {
+                    onQuickSwitch?(.cancelled, translation, .zero)
+                    dragBase = translation
+                    dragStartCenter = center
+                    beginMoveDrag()
+                } else {
+                    onQuickSwitch?(.changed, translation, .zero)
+                }
             }
             if dragMode == 2, let superview {
+                let move = CGPoint(x: translation.x - dragBase.x, y: translation.y - dragBase.y)
                 let margin = dragVerticalMargin
                 // The clamp is on the BODY: the frame's
                 // center is the body's center, but the frame
@@ -2679,18 +2774,29 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
                 let minY = superview.safeAreaInsets.top + margin + bodyHeight / 2
                 let maxY = superview.bounds.height - superview.safeAreaInsets.bottom - margin - bodyHeight / 2
                 center = CGPoint(
-                    x: min(max(dragStartCenter.x + translation.x, bounds.width / 2), superview.bounds.width - bounds.width / 2),
-                    y: min(max(dragStartCenter.y + translation.y, minY), maxY)
+                    x: min(max(dragStartCenter.x + move.x, bounds.width / 2), superview.bounds.width - bounds.width / 2),
+                    y: min(max(dragStartCenter.y + move.y, minY), maxY)
                 )
             }
         case .ended, .cancelled, .failed:
-            if dragMode == 2 {
+            if dragMode == 3 {
+                onQuickSwitch?(gesture.state == .ended ? .ended : .cancelled,
+                               translation, gesture.velocity(in: superview))
+            } else if dragMode == 2 {
                 snapToNearestEdge(gesture)
             }
             restartIdleTimer()
         default:
             break
         }
+    }
+
+    private func beginMoveDrag() {
+        dragMode = 2
+        isFloating = true
+        // Leaving the edge: the root flares melt
+        // back into the pill.
+        animateOutline(toDocked: false, duration: 0.2)
     }
 
     /// The magnetic snap (Ann 2026-11-25: clean and crisp,
@@ -2791,6 +2897,13 @@ private final class LCDockQuickSwitchView: UIView {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         glassBlock.clipsToBounds = true
+        // The lens's bright rim (Ann 2026-11-30, after
+        // Weizhu's scrub lens): a hairline of light
+        // around the glass is what makes it read as a
+        // magnifier rather than a plate. Same white and
+        // width as the handle's own rim.
+        glassBlock.layer.borderColor = UIColor.white.withAlphaComponent(0.35).cgColor
+        glassBlock.layer.borderWidth = 1
         glassBlock.contentView.addSubview(glassTint)
         addSubview(glassBlock)
         nameChip.backgroundColor = UIColor(white: 0, alpha: 0.45)
@@ -2836,10 +2949,32 @@ private final class LCDockQuickSwitchView: UIView {
             addSubview(container)
             return container
         }
-        // The block and the name ride above the icons.
-        bringSubviewToFront(glassBlock)
+        // The lens pads UNDER the icons, like the
+        // Dock's (Ann 2026-11-30, correcting the first
+        // build, which laid it over them and frosted
+        // them): the icons stay crisp on top of the
+        // glass. Only the name chip rides above.
         bringSubviewToFront(nameChip)
         lastNamedIndex = -1
+    }
+
+    /// The summon's progress, driven by the finger's
+    /// inward pull (Ann 2026-11-30: the reveal follows
+    /// the finger, no timed animation may fight it):
+    /// the ribbon fades and slides out of the edge as
+    /// the pull grows, and the glass lens pops from
+    /// 0.7 to full size across the same travel — the
+    /// spring pop Weizhu's lens does on appearance,
+    /// tied to the finger instead of a clock.
+    private(set) var revealProgress: CGFloat = 0
+
+    func setReveal(_ progress: CGFloat) {
+        revealProgress = progress
+        alpha = progress
+        let tuck: CGFloat = 30 * (1 - progress)
+        transform = CGAffineTransform(translationX: isOnRightSide ? tuck : -tuck, y: 0)
+        let pop = 0.7 + 0.3 * progress
+        glassBlock.transform = CGAffineTransform(scaleX: pop, y: pop)
     }
 
     func setIcon(_ icon: UIImage?, at index: Int) {
@@ -2906,5 +3041,66 @@ private final class LCDockQuickSwitchView: UIView {
                 y: centerY)
             nameLabel.center = CGPoint(x: chipWidth / 2, y: chipHeight / 2)
         }
+    }
+}
+
+// MARK: - Single-task handle bridge
+
+/// The single-task guest's handle (Ann 2026-11-30):
+/// the very same hidden-dock handle as multitask,
+/// driven by this thin stand-in because a single-task
+/// guest has no dock manager. She was explicit that
+/// it must BE the multitask handle, not a lookalike —
+/// a second implementation would drift from the
+/// first — and the handle was built for exactly this:
+/// a self-contained view, fed its values, reporting
+/// through callbacks. The feed mirrors the manager's
+/// own reads (same defaults, same formulas); the tap
+/// goes home instead of expanding a dock; a move
+/// answers to nothing, because no position is
+/// remembered — the multitask handle remembers none
+/// either, at her word. The guest hooks call this
+/// when a window becomes key; the class exists only
+/// in the main app process, and guest hooks run only
+/// inside a guest, so the call can only ever land in
+/// a single-task guest.
+@objc(LCSingleTaskHandleBridge)
+public final class LCSingleTaskHandleBridge: NSObject {
+    private static var handle: LCHiddenDockHandleView?
+
+    @objc public static func install(into window: UIWindow) {
+        guard handle == nil else { return }
+        // The manager's own feed: the stored dock width
+        // or its default (Constants.defaultDockWidth),
+        // the collapsed height equal to that width, the
+        // handle width from the handle's own formula.
+        let storedWidth = LCUtils.appGroupUserDefault.double(forKey: "LCDockWidth")
+        let dockWidth = storedWidth > 0 ? CGFloat(storedWidth) : 90
+        let pillWidth = LCHiddenDockHandleView.handleWidth(forDockWidth: dockWidth)
+        let flare = LCHiddenDockHandleView.flareLength(forPillWidth: pillWidth)
+        let frameHeight = dockWidth + 2 * flare
+        let handle = LCHiddenDockHandleView()
+        handle.isOnRightSide = true
+        handle.dragVerticalMargin = 30
+        handle.useLiquidGlass = SharedModel.isLiquidGlassEnabled
+        handle.pillWidth = pillWidth
+        handle.onExpand = {
+            // Home: relaunch this app with nothing
+            // selected — the same open-own-bundle trip
+            // that brought the guest here, run in
+            // reverse. The guest process ends; that is
+            // single-task's nature, not a side effect.
+            LCSharedUtils.launchToGuestApp(withClassicMode: 0)
+        }
+        let bounds = window.bounds
+        let minY = window.safeAreaInsets.top + 30 - flare
+        let maxY = bounds.height - window.safeAreaInsets.bottom - 30 - frameHeight + flare
+        let y = min(max(bounds.height * 0.55 - frameHeight / 2, minY), max(maxY, minY))
+        handle.frame = CGRect(x: bounds.width - pillWidth, y: y, width: pillWidth, height: frameHeight)
+        handle.autoresizingMask = [.flexibleLeftMargin, .flexibleTopMargin, .flexibleBottomMargin]
+        window.addSubview(handle)
+        handle.fadeIn()
+        handle.setNeedsLayout()
+        self.handle = handle
     }
 }

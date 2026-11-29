@@ -19,6 +19,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCBreathingLightColor", store: LCUtils.appGroupUserDefault) var breathingLightColorRaw: String = LCBreathingLightColor.standard.rawValue
+    @AppStorage("LCSideSwipeQuickSwitch", store: LCUtils.appGroupUserDefault) var sideSwipeQuickSwitch = false
     @State private var showBreathingColorPicker = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
     
@@ -119,6 +120,15 @@ struct LCMultitaskSettingView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                // Side-swipe quick switch (Ann 2026-11-30):
+                // with it on, an inward drag on the hidden
+                // handle pulls the quick-switch ribbon out
+                // under the finger; off, the handle only
+                // taps and drags. The manager reads the
+                // same key and feeds the handle.
+                Toggle(isOn: $sideSwipeQuickSwitch) {
+                    Text("lc.settings.sideSwipeQuickSwitch".loc)
+                }
             }
 
             // The tutorial entries (Ann 2026-11-27): the

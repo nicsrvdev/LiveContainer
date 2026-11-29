@@ -477,6 +477,11 @@ class AppInfoProvider {
     /// takeover path (the dock surface was hidden from
     /// outside) both end here.
     private func removeHiddenHandle() {
+        // A quick-switch session cannot outlive its
+        // handle: if the handle goes (the dock recalls,
+        // an external takeover hides the surface), the
+        // ribbon and its dim go with it.
+        dismissQuickSwitch()
         if let handle = hiddenHandle {
             hiddenHandle = nil
             UIView.animate(withDuration: 0.18, animations: {
@@ -484,6 +489,216 @@ class AppInfoProvider {
             }, completion: { _ in
                 handle.removeFromSuperview()
             })
+        }
+    }
+
+    // MARK: - Handle quick switcher
+
+    /// The quick switcher session's pieces (Ann
+    /// 2026-11-30, her design end to end): long-pressing
+    /// the handle summons a three-icon ribbon on a
+    /// shallow arc at the handle's edge while the whole
+    /// stage dims by a fifth; sliding steps the
+    /// highlight through the dock's own order with Home
+    /// as the last stop; releasing switches to the
+    /// highlighted stop. It replaces the handle's old
+    /// long-press jump to the previous app, which she
+    /// cancelled — the long press has this one job now.
+    private var quickSwitchView: LCDockQuickSwitchView?
+    private var quickSwitchDim: UIView?
+    /// (uuid, name) per stop; a nil uuid is Home.
+    private var quickSwitchStops: [(uuid: String?, name: String)] = []
+    private var quickSwitchStartIndex = 0
+    private var quickSwitchLastStep = 0
+    private var quickSwitchPastStart = false
+    private var quickSwitchPastEnd = false
+    private var quickSwitchLightFeedback: UIImpactFeedbackGenerator?
+
+    private func handleQuickSwitch(phase: LCQuickSwitchPhase, travel: CGPoint) {
+        switch phase {
+        case .began:
+            beginQuickSwitch()
+        case .changed:
+            guard quickSwitchView != nil else { return }
+            // A slide toward the screen's centre cancels
+            // (Ann 2026-11-30): past 70pt in, the session
+            // is over and the release that follows is
+            // inert.
+            let inward = (hiddenHandle?.isOnRightSide ?? true) ? -travel.x : travel.x
+            if inward > 70 {
+                dismissQuickSwitch()
+                return
+            }
+            // One stop per 60pt of travel, counted on the
+            // TOTAL drag (Ann 2026-11-30): the finger may
+            // wander well off the ribbon and the steps
+            // keep counting.
+            let raw = Double(quickSwitchStartIndex) - Double(travel.y) / 60
+            let clamped = min(max(raw, 0), Double(quickSwitchStops.count - 1))
+            quickSwitchView?.layoutItems(position: clamped)
+            let step = Int(clamped.rounded())
+            if step != quickSwitchLastStep {
+                quickSwitchLastStep = step
+                quickSwitchLightFeedback?.impactOccurred()
+            }
+            // Pushing against either end ticks harder,
+            // once per arrival.
+            if raw < 0 {
+                if !quickSwitchPastStart {
+                    quickSwitchPastStart = true
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                }
+            } else { quickSwitchPastStart = false }
+            if raw > Double(quickSwitchStops.count - 1) {
+                if !quickSwitchPastEnd {
+                    quickSwitchPastEnd = true
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                }
+            } else { quickSwitchPastEnd = false }
+        case .ended:
+            guard quickSwitchView != nil else { return }
+            let stop = quickSwitchStops[quickSwitchLastStep]
+            // The switched-to window grows out of the
+            // glass block, like dock switches grow out of
+            // their icon.
+            let from = quickSwitchView?.highlightRect
+            dismissQuickSwitch()
+            if let uuid = stop.uuid {
+                // Releasing on the app already in front
+                // is a no-op by design.
+                if uuid != frontAppUUID {
+                    _ = bringMultitaskViewToFront(uuid: uuid, from: from)
+                }
+            } else if frontAppUUID != nil {
+                // The Home stop, released while an app is
+                // in front: same as the dock's home tile.
+                minimizeAllWindows()
+            }
+        case .cancelled:
+            dismissQuickSwitch()
+        }
+    }
+
+    private func beginQuickSwitch() {
+        guard quickSwitchView == nil,
+              let handle = hiddenHandle,
+              let parent = handle.superview,
+              !apps.isEmpty else { return }
+        // The ribbon's order IS the expanded dock's
+        // order (the apps array only ever appends and
+        // removes; switching never reorders it), with
+        // Home appended as the last stop.
+        let stops: [(uuid: String?, name: String)] = apps.map { ($0.appUUID, $0.appName) }
+            + [(nil, "lc.multitask.quickSwitchHome".loc)]
+        quickSwitchStops = stops
+        // The starting stop: the app in front; from
+        // Home, the one most recently in front (the
+        // tracked previous app); else the first stop.
+        let start = frontAppUUID.flatMap { uuid in apps.firstIndex { $0.appUUID == uuid } }
+            ?? previousAppUUID.flatMap { uuid in apps.firstIndex { $0.appUUID == uuid } }
+            ?? 0
+        quickSwitchStartIndex = start
+        quickSwitchLastStep = start
+        quickSwitchPastStart = false
+        quickSwitchPastEnd = false
+
+        // The whole stage dims by a fifth under the
+        // ribbon (Ann 2026-11-30: a full dim, no plate
+        // or panel behind the icons — she found the
+        // fading plate ugly). It takes no touches; the
+        // session's one finger is already on the handle.
+        let dim = UIView(frame: parent.bounds)
+        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        dim.backgroundColor = .black
+        dim.alpha = 0
+        dim.isUserInteractionEnabled = false
+        parent.addSubview(dim)
+        quickSwitchDim = dim
+
+        let strip = LCDockQuickSwitchView(frame: parent.bounds)
+        strip.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        strip.iconSize = adaptiveIconSize
+        strip.isOnRightSide = handle.isOnRightSide
+        strip.useLiquidGlass = SharedModel.isLiquidGlassEnabled
+        // The ribbon centres on the handle, clamped so
+        // its visible stops always fit on screen even
+        // when the handle is parked near a corner.
+        let halfSpan = (adaptiveIconSize + 16) * 1.7
+        strip.centerY = min(max(handle.center.y, parent.safeAreaInsets.top + halfSpan),
+                            parent.bounds.height - parent.safeAreaInsets.bottom - halfSpan)
+        strip.items = stops.map { LCDockQuickSwitchView.Item(name: $0.name, icon: nil) }
+        // Icons: the dock's cache first (a running app
+        // has almost always rendered in the dock
+        // already); misses load the way the dock loads
+        // them and land when they land.
+        let darkIcon = LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
+        for (index, app) in apps.enumerated() {
+            let cacheKey = "\(app.appName)_\(app.appUUID)"
+            if let icon = IconCacheManager.shared.getIcon(for: cacheKey) {
+                strip.setIcon(icon, at: index)
+            } else if let info = app.appInfo {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let icon = info.iconIsDarkIcon(darkIcon)
+                    if let icon { IconCacheManager.shared.setIcon(icon, for: cacheKey) }
+                    DispatchQueue.main.async { [weak strip] in
+                        strip?.setIcon(icon, at: index)
+                    }
+                }
+            }
+        }
+        strip.setIcon(Self.quickSwitchHomeIcon(size: adaptiveIconSize), at: stops.count - 1)
+        strip.alpha = 0
+        parent.addSubview(strip)
+        parent.bringSubviewToFront(handle)
+        quickSwitchView = strip
+        strip.layoutItems(position: Double(start))
+        let feedback = UIImpactFeedbackGenerator(style: .light)
+        feedback.prepare()
+        quickSwitchLightFeedback = feedback
+        UIView.animate(withDuration: 0.18) {
+            dim.alpha = 0.20
+            strip.alpha = 1
+        }
+    }
+
+    private func dismissQuickSwitch() {
+        guard let strip = quickSwitchView else { return }
+        quickSwitchView = nil
+        let dim = quickSwitchDim
+        quickSwitchDim = nil
+        quickSwitchStops = []
+        quickSwitchLightFeedback = nil
+        UIView.animate(withDuration: 0.18, animations: {
+            strip.alpha = 0
+            dim?.alpha = 0
+        }, completion: { _ in
+            strip.removeFromSuperview()
+            dim?.removeFromSuperview()
+        })
+    }
+
+    /// The Home stop's tile, drawn like the dock's home
+    /// button (same corner ratio, a house glyph on a
+    /// faint primary fill) so the ribbon and the dock
+    /// read as one family.
+    private static func quickSwitchHomeIcon(size: CGFloat) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = UIScreen.main.scale
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
+        return renderer.image { _ in
+            let rect = CGRect(x: 0, y: 0, width: size, height: size)
+            let tile = UIBezierPath(roundedRect: rect, cornerRadius: size * 0.2667)
+            UIColor.label.withAlphaComponent(0.08).setFill()
+            tile.fill()
+            let config = UIImage.SymbolConfiguration(pointSize: size * 0.5, weight: .semibold)
+            if let glyph = UIImage(systemName: "house.fill", withConfiguration: config)?
+                .withTintColor(.label, renderingMode: .alwaysOriginal) {
+                glyph.draw(in: CGRect(
+                    x: (size - glyph.size.width) / 2,
+                    y: (size - glyph.size.height) / 2,
+                    width: glyph.size.width,
+                    height: glyph.size.height))
+            }
         }
     }
 
@@ -505,8 +720,8 @@ class AppInfoProvider {
         } else {
             handle = LCHiddenDockHandleView()
             handle.onExpand = { [weak self] in self?.expandDockFromHidden() }
-            handle.onLongPress = { [weak self] in
-                self?.switchToPreviousApp() ?? false
+            handle.onQuickSwitch = { [weak self] phase, travel in
+                self?.handleQuickSwitch(phase: phase, travel: travel)
             }
             handle.onMoveEnd = { [weak self] centerY, isOnRightSide in self?.moveHiddenDock(centerY: centerY, isOnRightSide: isOnRightSide) }
             hiddenHandle = handle
@@ -1207,9 +1422,9 @@ class AppInfoProvider {
         }
         if frontAppUUID != frontUUID {
             // Whoever just left the front becomes the
-            // "previous app" for the handle's long press —
-            // including going home: the app just left is
-            // where the jump goes.
+            // "previous app" — including going home: the
+            // app just left is where the handle's quick
+            // switcher starts when nothing is in front.
             if let leaving = frontAppUUID {
                 previousAppUUID = leaving
             }
@@ -1219,20 +1434,6 @@ class AppInfoProvider {
            LCStatusBarManager.lc_setOverridingStatusBarHidden(hide) {
             statusBarFixApplied = hide
         }
-    }
-
-    /// Handle long press: jump back to the app that was in
-    /// front before the current one. Returns whether a jump
-    /// happened, so the caller ticks only on a real switch.
-    @discardableResult
-    @objc public func switchToPreviousApp() -> Bool {
-        guard let prev = previousAppUUID, prev != frontAppUUID,
-              apps.contains(where: { $0.appUUID == prev }) else { return false }
-        // From the handle, the window grows out of the
-        // handle's own frame at the edge; otherwise out of
-        // the dock's home rect.
-        let from = isDockHidden ? (hiddenHandle?.frame ?? dockHomeRect()) : dockHomeRect()
-        return bringMultitaskViewToFront(uuid: prev, from: from)
     }
 
     /// Toggle a window between maximized and windowed, through the
@@ -1972,6 +2173,12 @@ enum LCBreathingLightColor: String, CaseIterable {
 /// liquid glass where the dock uses it, the frosted blur
 /// otherwise (Ann 2026-11-25, later: the two read as different
 /// materials side by side).
+/// The phases of the handle's quick-switch session,
+/// fed from its long-press recognizer to the manager.
+enum LCQuickSwitchPhase {
+    case began, changed, ended, cancelled
+}
+
 private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate {
     /// The handle's width is a fixed share of the dock's width
     /// (Ann 2026-11-25): resize the dock and the handle follows
@@ -1988,10 +2195,11 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
 
     /// A tap: expand the dock directly from the handle.
     var onExpand: (() -> Void)?
-    /// A long press: jump back to the previous app. Reports
-    /// whether a jump happened, so the tick fires only on a
-    /// real switch.
-    var onLongPress: (() -> Bool)?
+    /// The quick switcher's session, driven by the long
+    /// press: began / changed / ended / cancelled, the
+    /// changed and ended calls carrying the finger's
+    /// travel from its press point (in the superview).
+    var onQuickSwitch: ((LCQuickSwitchPhase, CGPoint) -> Void)?
     /// The handle was dropped and snapped: it rests at this
     /// center Y, on this side of the screen.
     var onMoveEnd: ((CGFloat, Bool) -> Void)?
@@ -2204,6 +2412,16 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     private var idleTimer: Timer?
     private var dragStartCenter: CGPoint = .zero
     private var dragMode: Int = 0 // 0 undecided, 2 move
+    /// The pan recognizer, kept so a quick-switch session
+    /// can suspend it: once the long press has summoned
+    /// the switcher, the slide belongs to the switcher,
+    /// not to a handle drag.
+    private weak var panGesture: UIPanGestureRecognizer?
+    /// Where the quick-switch press began (in the
+    /// superview): the long-press recognizer reports
+    /// locations, not translations, so the session's
+    /// travel is measured from here.
+    private var pressStartLocation: CGPoint = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2237,13 +2455,17 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.delegate = self
         addGestureRecognizer(pan)
-        // Long press jumps back to the previous app (Ann
-        // 2026-11-25, later). The recognizer's default 10pt
-        // movement allowance keeps it a genuine press-and-hold:
-        // any real move fails it first (a move needs more
-        // travel than the allowance), so the two never overlap.
-        // The tap waits for it to fail, which a quick tap does
-        // at touch-up, so taps stay instant.
+        panGesture = pan
+        // A long press summons the quick switcher and
+        // then tracks the finger's slide (Ann 2026-11-30,
+        // replacing the long-press jump to the previous
+        // app, which she cancelled). The recognizer's
+        // default 10pt movement allowance keeps it a
+        // genuine press-and-hold: any real move fails it
+        // first (a move needs more travel than the
+        // allowance), so it and the drag never overlap.
+        // The tap waits for it to fail, which a quick tap
+        // does at touch-up, so taps stay instant.
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
         longPress.minimumPressDuration = 0.5
         addGestureRecognizer(longPress)
@@ -2399,11 +2621,29 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     }
 
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began else { return }
-        // The tick fires only when a jump actually happened
-        // (no previous app, no tick).
-        if onLongPress?() == true {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let location = gesture.location(in: superview)
+        switch gesture.state {
+        case .began:
+            pressStartLocation = location
+            // The session owns the finger now: the pan
+            // must not start dragging the handle
+            // mid-slide.
+            panGesture?.isEnabled = false
+            onQuickSwitch?(.began, .zero)
+        case .changed:
+            onQuickSwitch?(.changed, CGPoint(
+                x: location.x - pressStartLocation.x,
+                y: location.y - pressStartLocation.y))
+        case .ended:
+            onQuickSwitch?(.ended, CGPoint(
+                x: location.x - pressStartLocation.x,
+                y: location.y - pressStartLocation.y))
+            panGesture?.isEnabled = true
+        case .cancelled, .failed:
+            onQuickSwitch?(.cancelled, .zero)
+            panGesture?.isEnabled = true
+        default:
+            break
         }
     }
 
@@ -2481,6 +2721,190 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
             // Landed: flush against the edge; report.
             self.isFloating = false
             self.onMoveEnd?(self.center.y, toRight)
+        }
+    }
+}
+
+// MARK: - Handle quick switcher ribbon
+
+/// The handle's quick switcher ribbon (Ann 2026-11-30):
+/// the running apps' icons on a shallow arc at the
+/// screen edge, summoned by long-pressing the hidden
+/// dock's handle. Modelled on the macOS Dock's
+/// magnification: the icon at the centre is the
+/// largest, its two neighbours are smaller and
+/// translucent, anything further has faded out
+/// entirely — only three stops are ever really
+/// visible. The arc is SHALLOW (the centre stop sits
+/// about 12pt further in from the edge than the ends):
+/// her first sketch's deep arc was cut back to the
+/// Dock's gentle wave at her word. A glass block —
+/// the one Weizhu's single-column layout pads the
+/// selected icon with on a long press — cushions the
+/// centre stop, with the highlighted app's name in a
+/// chip beside it. The block and the chip stay at the
+/// centre while the icons travel through them: the
+/// finger's drag scrolls the ribbon, it does not drag
+/// the block. Pure display: this view takes no
+/// touches; the handle's long-press recognizer drives
+/// it through the manager, which feeds it every value
+/// it needs (icon size, side, material, centre).
+private final class LCDockQuickSwitchView: UIView {
+    struct Item {
+        let name: String
+        var icon: UIImage?
+    }
+
+    var items: [Item] = [] {
+        didSet { rebuildItemViews() }
+    }
+    /// The dock's icon size, fed by the manager.
+    var iconSize: CGFloat = 54
+    var isOnRightSide = true
+    /// Liquid glass where the dock uses it, fed by the
+    /// manager like the handle's.
+    var useLiquidGlass = false {
+        didSet { if useLiquidGlass != oldValue { applyBlockMaterial() } }
+    }
+    /// The centre stop's Y in this view's coordinates,
+    /// fed by the manager (the handle's centre, clamped
+    /// there so the ribbon always fits on screen).
+    var centerY: CGFloat = 0
+
+    /// The glass block's frame — the rect a switched-to
+    /// window grows out of, in the same coordinates the
+    /// manager's parent uses (this view fills it).
+    var highlightRect: CGRect { glassBlock.frame }
+
+    private let glassBlock = UIVisualEffectView()
+    private let glassTint = UIView()
+    private let nameChip = UIView()
+    private let nameLabel = UILabel()
+    private var itemViews: [UIView] = []
+    private var lastNamedIndex = -1
+
+    /// The current scroll position, in stop units: the
+    /// fractional index sitting at the centre.
+    private(set) var position: Double = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        glassBlock.clipsToBounds = true
+        glassBlock.contentView.addSubview(glassTint)
+        addSubview(glassBlock)
+        nameChip.backgroundColor = UIColor(white: 0, alpha: 0.45)
+        nameChip.layer.cornerRadius = 8
+        nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        nameLabel.textColor = .white
+        nameChip.addSubview(nameLabel)
+        addSubview(nameChip)
+        applyBlockMaterial()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// The block's material: the handle's recipe,
+    /// exactly — plain liquid glass where the dock
+    /// uses it, the frosted blur with its white tint
+    /// below that.
+    private func applyBlockMaterial() {
+        if #available(iOS 26.0, *), useLiquidGlass {
+            glassBlock.effect = UIGlassEffect(style: .regular)
+            glassTint.backgroundColor = .clear
+        } else {
+            glassBlock.effect = UIBlurEffect(style: .systemUltraThinMaterialLight)
+            glassTint.backgroundColor = UIColor.white.withAlphaComponent(0.35)
+        }
+    }
+
+    private func rebuildItemViews() {
+        itemViews.forEach { $0.removeFromSuperview() }
+        itemViews = items.map { _ in
+            let container = UIView()
+            // The dock icons' own shadow.
+            container.layer.shadowColor = UIColor.black.cgColor
+            container.layer.shadowOpacity = 0.3
+            container.layer.shadowRadius = 4
+            container.layer.shadowOffset = CGSize(width: 0, height: 3)
+            let imageView = UIImageView()
+            imageView.contentMode = .scaleAspectFill
+            imageView.clipsToBounds = true
+            imageView.backgroundColor = UIColor.gray.withAlphaComponent(0.3)
+            container.addSubview(imageView)
+            addSubview(container)
+            return container
+        }
+        // The block and the name ride above the icons.
+        bringSubviewToFront(glassBlock)
+        bringSubviewToFront(nameChip)
+        lastNamedIndex = -1
+    }
+
+    func setIcon(_ icon: UIImage?, at index: Int) {
+        guard items.indices.contains(index) else { return }
+        items[index].icon = icon
+        layoutItems(position: position)
+    }
+
+    /// Lay out every stop for a scroll position. Scale,
+    /// fade and the arc's inward push are all smooth
+    /// functions of the distance from the centre, so a
+    /// drag reads as one continuous wave, never steps.
+    func layoutItems(position newPosition: Double) {
+        position = newPosition
+        let pitch = iconSize + 16
+        let maxIcon = iconSize * 1.35
+        // The column's resting centre: the biggest icon
+        // plus a margin off the edge.
+        let restCenterX = isOnRightSide
+            ? bounds.width - 14 - maxIcon / 2
+            : 14 + maxIcon / 2
+        for (index, container) in itemViews.enumerated() {
+            let d = Double(index) - newPosition
+            let scale = 0.55 + 0.8 * exp(-(d * d) / 0.98)
+            let alpha = min(max(1.1 - 0.55 * abs(d), 0), 1)
+            let inward = 12 * exp(-(d * d) / 1.62)
+            let size = iconSize * CGFloat(scale)
+            container.bounds = CGRect(x: 0, y: 0, width: size, height: size)
+            container.center = CGPoint(
+                x: isOnRightSide ? restCenterX - CGFloat(inward) : restCenterX + CGFloat(inward),
+                y: centerY + CGFloat(d) * pitch)
+            container.alpha = CGFloat(alpha)
+            container.isHidden = alpha <= 0.01
+            if let imageView = container.subviews.first as? UIImageView {
+                imageView.frame = container.bounds
+                imageView.layer.cornerRadius = size * 0.2667
+                imageView.image = items[index].icon
+            }
+        }
+        // The glass block pads the centre stop: the
+        // biggest icon plus a margin all round, at the
+        // arc's deepest point.
+        let blockSize = maxIcon + 16
+        glassBlock.bounds = CGRect(x: 0, y: 0, width: blockSize, height: blockSize)
+        glassBlock.center = CGPoint(
+            x: isOnRightSide ? restCenterX - 12 : restCenterX + 12,
+            y: centerY)
+        glassBlock.layer.cornerRadius = blockSize * 0.27
+        glassTint.frame = glassBlock.bounds
+        // The name follows the nearest stop, changing
+        // only when the highlight steps.
+        let nearest = Int(newPosition.rounded())
+        if nearest != lastNamedIndex, items.indices.contains(nearest) {
+            lastNamedIndex = nearest
+            nameLabel.text = items[nearest].name
+            nameLabel.sizeToFit()
+            let chipWidth = nameLabel.bounds.width + 16
+            let chipHeight: CGFloat = 26
+            nameChip.bounds = CGRect(x: 0, y: 0, width: chipWidth, height: chipHeight)
+            nameChip.center = CGPoint(
+                x: isOnRightSide
+                    ? glassBlock.frame.minX - 10 - chipWidth / 2
+                    : glassBlock.frame.maxX + 10 + chipWidth / 2,
+                y: centerY)
+            nameLabel.center = CGPoint(x: chipWidth / 2, y: chipHeight / 2)
         }
     }
 }

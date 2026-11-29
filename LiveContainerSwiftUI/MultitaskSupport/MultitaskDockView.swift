@@ -502,7 +502,7 @@ class AppInfoProvider {
     /// side-swipe switch on, an inward pull on the
     /// handle draws a three-icon ribbon out of the edge
     /// under the finger, on a shallow arc, while the
-    /// whole stage dims by a fifth; sliding steps the
+    /// whole stage blurs dark; sliding steps the
     /// highlight through the dock's own order with Home
     /// as the last stop; releasing fully pulled-in
     /// switches to the highlighted stop. The long-press
@@ -510,18 +510,22 @@ class AppInfoProvider {
     /// an hour later — press-and-hold read unfluent
     /// next to one unbroken slide.
     private var quickSwitchView: LCDockQuickSwitchView?
-    private var quickSwitchDim: UIView?
-    /// The pre-pull dim (Ann 2026-11-30): before the
-    /// direction lock, an inward lean already darkens
+    /// The session's stage veil and the animator that
+    /// scrubs its blur (see makeQuickSwitchVeil).
+    private var quickSwitchDim: UIVisualEffectView?
+    private var quickSwitchDimAnimator: UIViewPropertyAnimator?
+    /// The pre-pull veil (Ann 2026-11-30): before the
+    /// direction lock, an inward lean already blurs
     /// the stage on the session's own curve, so the
     /// finger has an answer from its first travel — a
     /// slow diagonal entry can sit undecided for a
     /// long stretch, and without this that whole
     /// stretch is dead. If the pull locks,
     /// beginQuickSwitch adopts this very view as the
-    /// session dim; if the drag becomes a move or
+    /// session veil; if the drag becomes a move or
     /// dies undecided, it fades back out.
-    private var quickSwitchPreDim: UIView?
+    private var quickSwitchPreDim: UIVisualEffectView?
+    private var quickSwitchPreDimAnimator: UIViewPropertyAnimator?
     /// (uuid, name) per stop; a nil uuid is Home.
     private var quickSwitchStops: [(uuid: String?, name: String)] = []
     private var quickSwitchStartIndex = 0
@@ -598,11 +602,11 @@ class AppInfoProvider {
 
     private func updateQuickSwitch(travel: CGPoint, progress: CGFloat) {
         guard let strip = quickSwitchView else { return }
-        // The reveal follows the finger exactly: dim and
-        // ribbon both scale with the pull, so pulling
-        // back out retracts them the same way.
+        // The reveal follows the finger exactly: veil
+        // and ribbon both scale with the pull, so
+        // pulling back out retracts them the same way.
         strip.setReveal(progress)
-        quickSwitchDim?.alpha = 0.20 * progress
+        quickSwitchDimAnimator?.fractionComplete = progress
         // One stop per 80pt of finger travel, counted
         // on the TOTAL drag (Ann 2026-11-30): the
         // finger may wander well off the ribbon and
@@ -666,25 +670,28 @@ class AppInfoProvider {
         quickSwitchPastStart = false
         quickSwitchPastEnd = false
 
-        // The whole stage dims by a fifth under the
-        // ribbon (Ann 2026-11-30: a full dim, no plate
-        // or panel behind the icons — she found the
+        // The whole stage blurs under the ribbon (Ann
+        // 2026-11-30: the flat dim became frosted
+        // glass — a dark material, so the stage keeps
+        // its colours but loses every detail that
+        // fought the icons; still no plate or panel
+        // behind the icons themselves — she found the
         // fading plate ugly). It takes no touches; the
-        // session's one finger is already on the handle.
-        // A pre-pull dim already on stage is adopted as
-        // this session's dim — it is already showing
-        // exactly this progress's worth of dark.
-        let dim: UIView
+        // session's one finger is already on the
+        // handle. A pre-pull veil already on stage is
+        // adopted as this session's veil — it is
+        // already showing exactly this progress's
+        // worth of blur.
+        let dim: UIVisualEffectView
         if let preDim = quickSwitchPreDim {
             quickSwitchPreDim = nil
             dim = preDim
+            quickSwitchDimAnimator = quickSwitchPreDimAnimator
+            quickSwitchPreDimAnimator = nil
         } else {
-            dim = UIView(frame: parent.bounds)
-            dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            dim.backgroundColor = .black
-            dim.alpha = 0
-            dim.isUserInteractionEnabled = false
-            parent.addSubview(dim)
+            let veil = makeQuickSwitchVeil(in: parent)
+            dim = veil.view
+            quickSwitchDimAnimator = veil.animator
         }
         quickSwitchDim = dim
 
@@ -741,27 +748,52 @@ class AppInfoProvider {
         quickSwitchLastRatchetY = 0
     }
 
+    /// One stage veil: a dark material blur whose
+    /// strength lives in an animator's fraction, so
+    /// the pull scrubs the blur itself — the stage
+    /// does not just darken under the ribbon, it goes
+    /// out of focus (Ann 2026-11-30: "the part that
+    /// used to dim — make it frosted glass"; iOS
+    /// blurs the whole stage the same way for
+    /// Spotlight, Control Centre and long-press
+    /// menus). The veil only ever lives for the
+    /// length of a gesture, so the full-screen blur
+    /// costs nothing at rest.
+    private func makeQuickSwitchVeil(in parent: UIView)
+        -> (view: UIVisualEffectView, animator: UIViewPropertyAnimator) {
+        let veil = UIVisualEffectView(effect: nil)
+        veil.frame = parent.bounds
+        veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        veil.isUserInteractionEnabled = false
+        parent.addSubview(veil)
+        let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) {
+            veil.effect = UIBlurEffect(style: .systemThinMaterialDark)
+        }
+        animator.pausesOnCompletion = true
+        animator.fractionComplete = 0
+        return (veil, animator)
+    }
+
     private func updateQuickSwitchPreDim(progress: CGFloat) {
         guard let handle = hiddenHandle, let parent = handle.superview else { return }
         if quickSwitchPreDim == nil {
-            let dim = UIView(frame: parent.bounds)
-            dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            dim.backgroundColor = .black
-            dim.alpha = 0
-            dim.isUserInteractionEnabled = false
-            parent.addSubview(dim)
+            let veil = makeQuickSwitchVeil(in: parent)
+            quickSwitchPreDim = veil.view
+            quickSwitchPreDimAnimator = veil.animator
             parent.bringSubviewToFront(handle)
-            quickSwitchPreDim = dim
         }
-        quickSwitchPreDim?.alpha = 0.20 * progress
+        quickSwitchPreDimAnimator?.fractionComplete = progress
     }
 
     private func clearQuickSwitchPreDim() {
         guard let dim = quickSwitchPreDim else { return }
         quickSwitchPreDim = nil
+        let animator = quickSwitchPreDimAnimator
+        quickSwitchPreDimAnimator = nil
         UIView.animate(withDuration: 0.15, animations: {
             dim.alpha = 0
         }, completion: { _ in
+            animator?.stopAnimation(true)
             dim.removeFromSuperview()
         })
     }
@@ -772,6 +804,8 @@ class AppInfoProvider {
         quickSwitchView = nil
         let dim = quickSwitchDim
         quickSwitchDim = nil
+        let dimAnimator = quickSwitchDimAnimator
+        quickSwitchDimAnimator = nil
         quickSwitchStops = []
         quickSwitchSelectionFeedback = nil
         quickSwitchRatchetFeedback = nil
@@ -780,6 +814,7 @@ class AppInfoProvider {
             dim?.alpha = 0
         }, completion: { _ in
             strip.removeFromSuperview()
+            dimAnimator?.stopAnimation(true)
             dim?.removeFromSuperview()
         })
     }
@@ -795,12 +830,15 @@ class AppInfoProvider {
         quickSwitchView = nil
         let dim = quickSwitchDim
         quickSwitchDim = nil
+        let dimAnimator = quickSwitchDimAnimator
+        quickSwitchDimAnimator = nil
         quickSwitchStops = []
         quickSwitchSelectionFeedback = nil
         quickSwitchRatchetFeedback = nil
         let progress = strip.revealProgress
         guard progress > 0.01 else {
             strip.removeFromSuperview()
+            dimAnimator?.stopAnimation(true)
             dim?.removeFromSuperview()
             return
         }
@@ -817,6 +855,7 @@ class AppInfoProvider {
             dim?.alpha = 0
         }, completion: { _ in
             strip.removeFromSuperview()
+            dimAnimator?.stopAnimation(true)
             dim?.removeFromSuperview()
         })
     }

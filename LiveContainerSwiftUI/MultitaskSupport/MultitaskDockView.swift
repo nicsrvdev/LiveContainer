@@ -530,6 +530,9 @@ class AppInfoProvider {
     private var quickSwitchStops: [(uuid: String?, name: String)] = []
     private var quickSwitchStartIndex = 0
     private var quickSwitchLastStep = 0
+    /// The fractional highlight position, kept for
+    /// the release's flick projection.
+    private var quickSwitchPosition: Double = 0
     private var quickSwitchPastStart = false
     private var quickSwitchPastEnd = false
     /// The crown haptics (Ann 2026-11-30): a selection
@@ -578,6 +581,22 @@ class AppInfoProvider {
                 settleQuickSwitch(inwardVelocity: onRight ? -velocity.x : velocity.x)
                 return
             }
+            // Flick projection (Ann 2026-11-30): a fast
+            // release commits the stop the slide was
+            // heading to, not just the one under the
+            // highlight at lift-off. The finger's
+            // remaining momentum is converted at the
+            // slide's own gearing over 0.18s and capped
+            // at two stops, so a wild flick cannot skip
+            // the list; below the speed threshold the
+            // release is deliberate and the nearest
+            // stop rules, exactly as before.
+            if abs(velocity.y) > 250 {
+                let momentum = -velocity.y / 80 * 0.18
+                let projected = quickSwitchPosition + min(max(momentum, -2), 2)
+                quickSwitchLastStep = min(max(Int(projected.rounded()), 0),
+                                           quickSwitchStops.count - 1)
+            }
             let stop = quickSwitchStops[quickSwitchLastStep]
             // The switched-to window grows out of the
             // glass block, like dock switches grow out of
@@ -617,6 +636,7 @@ class AppInfoProvider {
         // not feel like anything).
         let raw = Double(quickSwitchStartIndex) - Double(travel.y) / 80
         let clamped = min(max(raw, 0), Double(quickSwitchStops.count - 1))
+        quickSwitchPosition = clamped
         strip.layoutItems(position: clamped)
         let step = Int(clamped.rounded())
         // Haptics start only once the pull is fully in
@@ -684,6 +704,7 @@ class AppInfoProvider {
             ?? previousAppUUID.flatMap { uuid in apps.firstIndex { $0.appUUID == uuid } }
             ?? 0
         quickSwitchStartIndex = start
+        quickSwitchPosition = Double(start)
         quickSwitchLastStep = start
         quickSwitchPastStart = false
         quickSwitchPastEnd = false

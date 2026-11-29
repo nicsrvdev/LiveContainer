@@ -511,6 +511,17 @@ class AppInfoProvider {
     /// next to one unbroken slide.
     private var quickSwitchView: LCDockQuickSwitchView?
     private var quickSwitchDim: UIView?
+    /// The pre-pull dim (Ann 2026-11-30): before the
+    /// direction lock, an inward lean already darkens
+    /// the stage on the session's own curve, so the
+    /// finger has an answer from its first travel — a
+    /// slow diagonal entry can sit undecided for a
+    /// long stretch, and without this that whole
+    /// stretch is dead. If the pull locks,
+    /// beginQuickSwitch adopts this very view as the
+    /// session dim; if the drag becomes a move or
+    /// dies undecided, it fades back out.
+    private var quickSwitchPreDim: UIView?
     /// (uuid, name) per stop; a nil uuid is Home.
     private var quickSwitchStops: [(uuid: String?, name: String)] = []
     private var quickSwitchStartIndex = 0
@@ -540,6 +551,10 @@ class AppInfoProvider {
         let inward = onRight ? -travel.x : travel.x
         let progress = min(max(inward / quickSwitchPullTravel, 0), 1)
         switch phase {
+        case .prePull:
+            updateQuickSwitchPreDim(progress: progress)
+        case .prePullCancel:
+            clearQuickSwitchPreDim()
         case .began:
             beginQuickSwitch()
             // The same event's travel already counts
@@ -588,11 +603,15 @@ class AppInfoProvider {
         // back out retracts them the same way.
         strip.setReveal(progress)
         quickSwitchDim?.alpha = 0.20 * progress
-        // One stop per 60pt of travel, counted on the
-        // TOTAL drag (Ann 2026-11-30): the finger may
-        // wander well off the ribbon and the steps keep
-        // counting.
-        let raw = Double(quickSwitchStartIndex) - Double(travel.y) / 60
+        // One stop per 80pt of finger travel, counted
+        // on the TOTAL drag (Ann 2026-11-30): the
+        // finger may wander well off the ribbon and
+        // the steps keep counting. The ribbon's own
+        // pitch is tighter than 80 — the gearing is
+        // deliberate (her word: the slide must travel
+        // further than the ribbon moves, or it does
+        // not feel like anything).
+        let raw = Double(quickSwitchStartIndex) - Double(travel.y) / 80
         let clamped = min(max(raw, 0), Double(quickSwitchStops.count - 1))
         strip.layoutItems(position: clamped)
         // The crown's teeth (Ann 2026-11-30): a faint
@@ -652,23 +671,37 @@ class AppInfoProvider {
         // or panel behind the icons — she found the
         // fading plate ugly). It takes no touches; the
         // session's one finger is already on the handle.
-        let dim = UIView(frame: parent.bounds)
-        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        dim.backgroundColor = .black
-        dim.alpha = 0
-        dim.isUserInteractionEnabled = false
-        parent.addSubview(dim)
+        // A pre-pull dim already on stage is adopted as
+        // this session's dim — it is already showing
+        // exactly this progress's worth of dark.
+        let dim: UIView
+        if let preDim = quickSwitchPreDim {
+            quickSwitchPreDim = nil
+            dim = preDim
+        } else {
+            dim = UIView(frame: parent.bounds)
+            dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            dim.backgroundColor = .black
+            dim.alpha = 0
+            dim.isUserInteractionEnabled = false
+            parent.addSubview(dim)
+        }
         quickSwitchDim = dim
 
         let strip = LCDockQuickSwitchView(frame: parent.bounds)
         strip.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         strip.iconSize = adaptiveIconSize
         strip.isOnRightSide = handle.isOnRightSide
-        // The ribbon centres on the handle, clamped so
-        // its visible stops always fit on screen even
-        // when the handle is parked near a corner.
-        let halfSpan = (adaptiveIconSize + 16) * 1.7
-        strip.centerY = min(max(handle.center.y, parent.safeAreaInsets.top + halfSpan),
+        // The ribbon rides 30pt above the handle,
+        // clamped so its visible stops always fit on
+        // screen even when the handle is parked near a
+        // corner. The rise is the loupe's trick (Ann
+        // 2026-11-30: the selected icon sat under her
+        // thumb and she could not see it) — one half
+        // of her A+B fix; the other half is the
+        // column's inward rest inside the strip.
+        let halfSpan = (adaptiveIconSize * 0.92) * 1.7
+        strip.centerY = min(max(handle.center.y - 30, parent.safeAreaInsets.top + halfSpan),
                             parent.bounds.height - parent.safeAreaInsets.bottom - halfSpan)
         strip.items = stops.map { LCDockQuickSwitchView.Item(name: $0.name, icon: nil) }
         // Icons: the dock's cache first (a running app
@@ -708,7 +741,33 @@ class AppInfoProvider {
         quickSwitchLastRatchetY = 0
     }
 
+    private func updateQuickSwitchPreDim(progress: CGFloat) {
+        guard let handle = hiddenHandle, let parent = handle.superview else { return }
+        if quickSwitchPreDim == nil {
+            let dim = UIView(frame: parent.bounds)
+            dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            dim.backgroundColor = .black
+            dim.alpha = 0
+            dim.isUserInteractionEnabled = false
+            parent.addSubview(dim)
+            parent.bringSubviewToFront(handle)
+            quickSwitchPreDim = dim
+        }
+        quickSwitchPreDim?.alpha = 0.20 * progress
+    }
+
+    private func clearQuickSwitchPreDim() {
+        guard let dim = quickSwitchPreDim else { return }
+        quickSwitchPreDim = nil
+        UIView.animate(withDuration: 0.15, animations: {
+            dim.alpha = 0
+        }, completion: { _ in
+            dim.removeFromSuperview()
+        })
+    }
+
     private func dismissQuickSwitch() {
+        clearQuickSwitchPreDim()
         guard let strip = quickSwitchView else { return }
         quickSwitchView = nil
         let dim = quickSwitchDim
@@ -2263,6 +2322,15 @@ enum LCBreathingLightColor: String, CaseIterable {
 /// fed from its pan recognizer to the manager.
 enum LCQuickSwitchPhase {
     case began, changed, ended, cancelled
+    /// Before the direction lock: the drag is leaning
+    /// inward but is not a pull yet. The manager answers
+    /// with the pre-pull dim, so the finger is never
+    /// moving over a dead stage.
+    case prePull
+    /// A pre-pull that will never become a pull (the
+    /// drag locked to a move, or ended undecided): the
+    /// pre-dim goes away.
+    case prePullCancel
 }
 
 private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate {
@@ -2504,6 +2572,12 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     private var idleTimer: Timer?
     private var dragStartCenter: CGPoint = .zero
     private var dragMode: Int = 0 // 0 undecided, 2 move, 3 quick-switch pull
+    /// Whether this drag has already told the manager
+    /// it is leaning inward (the pre-pull dim is on
+    /// stage): a drag that then becomes a move, or
+    /// ends undecided, must tell it to take the dim
+    /// back.
+    private var dragPrePullSent = false
     /// The travel a converted drag (pull turned move)
     /// had already spent when it changed its mind: the
     /// move math runs on the travel past this point, so
@@ -2719,6 +2793,7 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
             dragStartCenter = center
             dragBase = .zero
             dragMode = 0
+            dragPrePullSent = false
         case .changed:
             if dragMode == 0 {
                 if sideSwipeEnabled {
@@ -2733,10 +2808,23 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
                     // and keeps waiting.
                     let inward = isOnRightSide ? -translation.x : translation.x
                     let vertical = abs(translation.y)
+                    // Before the lock, an inward lean is
+                    // already answered (the pre-pull
+                    // dim): the finger is never moving
+                    // over a dead stage.
+                    if inward > 0 {
+                        dragPrePullSent = true
+                        onQuickSwitch?(.prePull, translation, .zero)
+                    }
                     if inward >= 6, inward > vertical {
                         dragMode = 3
+                        dragPrePullSent = false
                         onQuickSwitch?(.began, translation, .zero)
                     } else if vertical >= 8, vertical > inward * 1.2 {
+                        if dragPrePullSent {
+                            dragPrePullSent = false
+                            onQuickSwitch?(.prePullCancel, translation, .zero)
+                        }
                         beginMoveDrag()
                     }
                 } else if hypot(translation.x, translation.y) > 8 {
@@ -2794,6 +2882,11 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
                                translation, gesture.velocity(in: superview))
             } else if dragMode == 2 {
                 snapToNearestEdge(gesture)
+            } else if dragPrePullSent {
+                // The drag died still undecided, leaning
+                // inward: the pre-dim goes back.
+                dragPrePullSent = false
+                onQuickSwitch?(.prePullCancel, translation, .zero)
             }
             restartIdleTimer()
         default:
@@ -3000,13 +3093,27 @@ private final class LCDockQuickSwitchView: UIView {
     /// drag reads as one continuous wave, never steps.
     func layoutItems(position newPosition: Double) {
         position = newPosition
-        let pitch = iconSize + 16
+        // The stops sit close enough to overlap: the
+        // magnified centre covers its neighbours'
+        // edges, like a stack of cards (Ann 2026-11-30
+        // — she saw the spacing both ways and picked
+        // the stack). The finger's travel per stop is
+        // geared separately, in the manager; it is
+        // longer than this pitch on purpose.
+        let pitch = iconSize * 0.92
         let maxIcon = iconSize * 1.35
-        // The column's resting centre: the biggest icon
-        // plus a margin off the edge.
+        // The column's resting centre, set so the
+        // centre stop's icon centre lands 88pt off
+        // the edge (this 76 plus the arc's 12pt push
+        // at the centre): a thumb that has pulled the
+        // ribbon out rests some 50pt in, and the
+        // selected icon must sit past it, inside the
+        // screen, not under it (Ann 2026-11-30 — the
+        // other half of her A+B fix; the first half
+        // is the centre's 30pt rise in the manager).
         let restCenterX = isOnRightSide
-            ? bounds.width - 14 - maxIcon / 2
-            : 14 + maxIcon / 2
+            ? bounds.width - 76
+            : 76
         for (index, container) in itemViews.enumerated() {
             let d = Double(index) - newPosition
             let scale = 0.55 + 0.8 * exp(-(d * d) / 0.98)
@@ -3019,6 +3126,10 @@ private final class LCDockQuickSwitchView: UIView {
                 y: centerY + CGFloat(d) * pitch)
             container.alpha = CGFloat(alpha)
             container.isHidden = alpha <= 0.01
+            // Overlapping stops stack by closeness:
+            // the nearer the centre, the higher the
+            // card.
+            container.layer.zPosition = -CGFloat(abs(d))
             if let imageView = container.subviews.first as? UIImageView {
                 imageView.frame = container.bounds
                 imageView.layer.cornerRadius = size * 0.2667
@@ -3027,15 +3138,20 @@ private final class LCDockQuickSwitchView: UIView {
         }
         // The lens pads the centre stop: the biggest
         // icon plus a margin all round, at the arc's
-        // deepest point. Its corner is Weizhu's lens
-        // radius (height × 0.34, continuous curve); the
-        // rim ring is re-cut only when the size changes.
+        // deepest point. Its corner is the icon's own
+        // (0.2667 of size, the ratio every icon here
+        // is cut with): the lens is the selected
+        // icon's outline, scaled up (Ann 2026-11-30 —
+        // Weizhu's rounder lens corner was borrowed
+        // from a rectangular panel and never matched
+        // an icon). The rim ring is re-cut only when
+        // the size changes.
         let blockSize = maxIcon + 16
         glassBlock.bounds = CGRect(x: 0, y: 0, width: blockSize, height: blockSize)
         glassBlock.center = CGPoint(
             x: isOnRightSide ? restCenterX - 12 : restCenterX + 12,
             y: centerY)
-        let radius = blockSize * 0.34
+        let radius = blockSize * 0.2667
         glassBlock.layer.cornerRadius = radius
         glassBlock.layer.cornerCurve = .continuous
         if glassBlockSize != blockSize {

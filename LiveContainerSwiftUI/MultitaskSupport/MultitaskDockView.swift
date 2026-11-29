@@ -700,7 +700,7 @@ class AppInfoProvider {
         // thumb and she could not see it) — one half
         // of her A+B fix; the other half is the
         // column's inward rest inside the strip.
-        let halfSpan = (adaptiveIconSize * 0.92) * 1.7
+        let halfSpan = (adaptiveIconSize * 0.92) * 2.3
         strip.centerY = min(max(handle.center.y - 30, parent.safeAreaInsets.top + halfSpan),
                             parent.bounds.height - parent.safeAreaInsets.bottom - halfSpan)
         strip.items = stops.map { LCDockQuickSwitchView.Item(name: $0.name, icon: nil) }
@@ -1457,7 +1457,23 @@ class AppInfoProvider {
         
         DispatchQueue.main.async {
             self.apps.append(appModel)
-            
+
+            // Warm the quick switcher's icon cache
+            // while the app is starting anyway: a
+            // summon that finds every icon already
+            // cached never flashes a blank stop (Ann
+            // 2026-11-30). Same key and recipe the
+            // summon itself uses.
+            let cacheKey = "\(appName)_\(appUUID)"
+            if IconCacheManager.shared.getIcon(for: cacheKey) == nil, let appInfo {
+                let darkIcon = LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if let icon = appInfo.iconIsDarkIcon(darkIcon) {
+                        IconCacheManager.shared.setIcon(icon, for: cacheKey)
+                    }
+                }
+            }
+
             if self.apps.count == 1 {
                 self.showDock()
             } else if self.isVisible {
@@ -3117,7 +3133,12 @@ private final class LCDockQuickSwitchView: UIView {
         for (index, container) in itemViews.enumerated() {
             let d = Double(index) - newPosition
             let scale = 0.55 + 0.8 * exp(-(d * d) / 0.98)
-            let alpha = min(max(1.1 - 0.55 * abs(d), 0), 1)
+            // The fade reaches two stops out, faintly:
+            // sliding toward a far app is not blind —
+            // the next-next stop ghosts through, so
+            // the finger knows who is coming (Ann
+            // 2026-11-30).
+            let alpha = min(max(1.1 - 0.45 * abs(d), 0), 1)
             let inward = 12 * exp(-(d * d) / 1.62)
             let size = iconSize * CGFloat(scale)
             container.bounds = CGRect(x: 0, y: 0, width: size, height: size)
@@ -3171,13 +3192,21 @@ private final class LCDockQuickSwitchView: UIView {
             nameLabel.sizeToFit()
             let chipWidth = nameLabel.bounds.width + 16
             let chipHeight: CGFloat = 26
-            nameChip.bounds = CGRect(x: 0, y: 0, width: chipWidth, height: chipHeight)
-            nameChip.center = CGPoint(
-                x: isOnRightSide
-                    ? glassBlock.frame.minX - 10 - chipWidth / 2
-                    : glassBlock.frame.maxX + 10 + chipWidth / 2,
-                y: centerY)
-            nameLabel.center = CGPoint(x: chipWidth / 2, y: chipHeight / 2)
+            // The name changes instantly; the chip's
+            // width glides to fit it — a chip that
+            // jumps wider or narrower with every step
+            // flickers at the edge of vision (Ann
+            // 2026-11-30).
+            UIView.animate(withDuration: 0.18, delay: 0,
+                           options: [.beginFromCurrentState, .curveEaseOut]) {
+                nameChip.bounds = CGRect(x: 0, y: 0, width: chipWidth, height: chipHeight)
+                nameChip.center = CGPoint(
+                    x: isOnRightSide
+                        ? glassBlock.frame.minX - 10 - chipWidth / 2
+                        : glassBlock.frame.maxX + 10 + chipWidth / 2,
+                    y: centerY)
+                nameLabel.center = CGPoint(x: chipWidth / 2, y: chipHeight / 2)
+            }
         }
     }
 }

@@ -19,7 +19,7 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCBreathingLightColor", store: LCUtils.appGroupUserDefault) var breathingLightColorRaw: String = LCBreathingLightColor.standard.rawValue
-    @AppStorage("LCSideSwipeQuickSwitch", store: LCUtils.appGroupUserDefault) var sideSwipeQuickSwitch = false
+    @AppStorage("LCHandleExpandMode", store: LCUtils.appGroupUserDefault) var handleExpandMode = 0
     @AppStorage("LCQuickSwitchBlur", store: LCUtils.appGroupUserDefault) var quickSwitchBlur = false
     @AppStorage("LCQuickSwitchBlurTransparency", store: LCUtils.appGroupUserDefault) var quickSwitchBlurTransparency: Double = 0.3
     @State private var showBreathingColorPicker = false
@@ -122,41 +122,56 @@ struct LCMultitaskSettingView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                // Side-swipe quick switch (Ann 2026-11-30):
-                // with it on, an inward drag on the hidden
-                // handle pulls the quick-switch ribbon out
-                // under the finger; off, the handle only
-                // taps and drags. The manager reads the
-                // same key and feeds the handle.
-                Toggle(isOn: $sideSwipeQuickSwitch) {
-                    Text("lc.settings.sideSwipeQuickSwitch".loc)
+                // The handle's form (Ann 2026-11-30): the
+                // handle opens one of three forms — the
+                // expanded dock itself, iPhone-style
+                // cards, iPad-style grid — by tap or by an
+                // inward pull (the pull only opens; it
+                // never selects). The manager reads the
+                // same key live, at each tap and pull.
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("lc.settings.handleExpandMode".loc)
+                    Picker(selection: $handleExpandMode) {
+                        Text("lc.settings.handleExpandMode.dock".loc).tag(0)
+                        Text("lc.settings.handleExpandMode.iphone".loc).tag(1)
+                        Text("lc.settings.handleExpandMode.ipad".loc).tag(2)
+                    } label: {
+                        EmptyView()
+                    }
+                    .pickerStyle(.segmented)
                 }
-                // Frosted glass for the quick switch's
-                // stage (Ann 2026-11-30): the blur returns
-                // as her own switch, off by default; its
+                .padding(.vertical, 4)
+                // Frosted glass for the card switcher's
+                // backdrop (Ann 2026-11-30): the blur as
+                // her own switch, off by default; its
                 // transparency slider exists only while
                 // the switch is on (her words: off, it
-                // hides). The manager reads both keys
-                // live when a pull builds its veil.
-                Toggle(isOn: $quickSwitchBlur) {
-                    Text("lc.settings.quickSwitchBlur".loc)
-                }
-                if quickSwitchBlur {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack {
-                            Text("lc.settings.quickSwitchBlurTransparency".loc)
-                                .foregroundColor(.primary)
-                            Spacer()
-                            Text("\(Int(quickSwitchBlurTransparency * 100))%")
-                                .foregroundColor(.secondary)
-                                .font(.caption)
-                        }
-                        Slider(value: $quickSwitchBlurTransparency, in: 0...0.9, step: 0.05) {
-                            Text("lc.settings.quickSwitchBlurTransparency".loc)
-                        }
-                        .tint(.accentColor)
+                // hides). The two rows belong to the card
+                // forms, so the dock form hides them —
+                // the dock has its own scrim. The manager
+                // reads both keys live when the switcher
+                // builds its backdrop.
+                if handleExpandMode != 0 {
+                    Toggle(isOn: $quickSwitchBlur) {
+                        Text("lc.settings.quickSwitchBlur".loc)
                     }
-                    .padding(.vertical, 4)
+                    if quickSwitchBlur {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack {
+                                Text("lc.settings.quickSwitchBlurTransparency".loc)
+                                    .foregroundColor(.primary)
+                                Spacer()
+                                Text("\(Int(quickSwitchBlurTransparency * 100))%")
+                                    .foregroundColor(.secondary)
+                                    .font(.caption)
+                            }
+                            Slider(value: $quickSwitchBlurTransparency, in: 0...0.9, step: 0.05) {
+                                Text("lc.settings.quickSwitchBlurTransparency".loc)
+                            }
+                            .tint(.accentColor)
+                        }
+                        .padding(.vertical, 4)
+                    }
                 }
             }
 

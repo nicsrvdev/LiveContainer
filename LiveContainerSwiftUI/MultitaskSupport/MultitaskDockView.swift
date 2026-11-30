@@ -392,9 +392,6 @@ class AppInfoProvider {
             // next collapsed, because the grip style was
             // only re-read as the handle appeared.
             self.hiddenHandle?.refreshGripColor()
-            // The side-swipe switch lands on the live
-            // handle at once, like the grip color.
-            self.hiddenHandle?.sideSwipeEnabled = self.sideSwipeQuickSwitchEnabled
             if self.isVisible {
                 self.updateDockFrame()
             }
@@ -480,11 +477,14 @@ class AppInfoProvider {
     /// takeover path (the dock surface was hidden from
     /// outside) both end here.
     private func removeHiddenHandle() {
-        // A quick-switch session cannot outlive its
-        // handle: if the handle goes (the dock recalls,
-        // an external takeover hides the surface), the
-        // ribbon and its dim go with it.
-        dismissQuickSwitch()
+        // An app switcher cannot outlive its handle:
+        // if the handle goes (the dock recalls, an
+        // external takeover hides the surface), the
+        // switcher and its backdrop go with it, and the
+        // frozen windows come back.
+        if appSwitcherView != nil || switcherBackdrop != nil {
+            dismissAppSwitcher()
+        }
         if let handle = hiddenHandle {
             hiddenHandle = nil
             UIView.animate(withDuration: 0.18, animations: {
@@ -495,337 +495,343 @@ class AppInfoProvider {
         }
     }
 
-    // MARK: - Handle quick switcher
+    // MARK: - Handle app switcher
 
-    /// The quick switcher session's pieces (Ann
-    /// 2026-11-30, her design end to end): with the
-    /// side-swipe switch on, an inward pull on the
-    /// handle draws a three-icon ribbon out of the edge
-    /// under the finger, on a shallow arc, while the
-    /// whole stage veils over (a fifth-dark dim, or
-    /// frosted glass when her switch is on); sliding
-    /// steps the
-    /// highlight through the dock's own order with Home
-    /// as the last stop; releasing fully pulled-in
-    /// switches to the highlighted stop. The long-press
-    /// summon it first shipped with was hers to cancel
-    /// an hour later — press-and-hold read unfluent
-    /// next to one unbroken slide.
-    private var quickSwitchView: LCDockQuickSwitchView?
-    /// The session's stage veil and, when it is the
-    /// frosted-glass kind, the animator that scrubs
-    /// its blur (see makeQuickSwitchVeil).
-    private var quickSwitchDim: UIView?
-    private var quickSwitchDimAnimator: UIViewPropertyAnimator?
-    /// The pre-pull veil (Ann 2026-11-30): before the
-    /// direction lock, an inward lean already veils
-    /// the stage on the session's own curve, so the
-    /// finger has an answer from its first travel — a
-    /// slow diagonal entry can sit undecided for a
-    /// long stretch, and without this that whole
-    /// stretch is dead. If the pull locks,
-    /// beginQuickSwitch adopts this very view as the
-    /// session veil; if the drag becomes a move or
-    /// dies undecided, it fades back out.
-    private var quickSwitchPreDim: UIView?
-    private var quickSwitchPreDimAnimator: UIViewPropertyAnimator?
-    /// How far toward full blur a pull may scrub,
-    /// fixed when a veil is made: 1 − the transparency
-    /// she picked. Meaningless for the plain dim.
-    private var quickSwitchVeilStrength: CGFloat = 1
-    /// (uuid, name) per stop; a nil uuid is Home.
-    private var quickSwitchStops: [(uuid: String?, name: String)] = []
-    private var quickSwitchStartIndex = 0
-    private var quickSwitchLastStep = 0
-    /// The fractional highlight position, kept for
-    /// the release's flick projection.
-    private var quickSwitchPosition: Double = 0
-    private var quickSwitchPastStart = false
-    private var quickSwitchPastEnd = false
-    /// The crown haptics (Ann 2026-11-30): a selection
-    /// tick when the highlight steps, and a soft
-    /// ratchet generator for the fine teeth in between.
-    private var quickSwitchSelectionFeedback: UISelectionFeedbackGenerator?
-    private var quickSwitchRatchetFeedback: UIImpactFeedbackGenerator?
-    private var quickSwitchLastRatchetY: CGFloat = 0
+    /// The app switcher's pieces (Ann 2026-11-30, the
+    /// design that replaced the slide-to-select
+    /// ribbon): the handle opens one of three forms —
+    /// the expanded dock itself, an iPhone-style card
+    /// carousel, or an iPad-style card grid — picked
+    /// in Settings. Opening is a tap or an inward pull
+    /// (the pull only opens; it never selects), and
+    /// inside the switcher everything is taps: a card
+    /// switches, a swipe up on a card closes its app,
+    /// the empty stage dismisses. The cards show
+    /// cached still snapshots, never live windows —
+    /// the live surfaces are hidden for the switcher's
+    /// whole open life, which is what keeps it smooth
+    /// where Weizhu's live-card switcher stutters.
+    private var appSwitcherView: LCMultitaskSwitcherView?
+    /// The switcher's backdrop and, when it is the
+    /// frosted-glass kind, the animator holding its
+    /// blur strength (see makeSwitcherBackdrop).
+    private var switcherBackdrop: UIView?
+    private var switcherBackdropAnimator: UIViewPropertyAnimator?
+    /// How far toward full blur the backdrop may go:
+    /// 1 − the transparency she picked. Meaningless
+    /// for the plain dim.
+    private var switcherBackdropStrength: CGFloat = 1
+    /// True between a pull's first lean and its commit
+    /// or retract: the backdrop (and, for the card
+    /// forms, the switcher itself) is on stage
+    /// following the finger, not yet open.
+    private var switcherPullPeeking = false
+    /// The app in front when the switcher opened:
+    /// tapping its card is a no-op, as switching to
+    /// the front app from the dock is.
+    private var switcherFrontUUID: String?
+    /// The guest windows hidden for the switcher's
+    /// open life, each with the visibility it had
+    /// before — restored exactly on the way out.
+    private var switcherHiddenWindows: [(view: UIView, wasHidden: Bool)] = []
 
-    /// The side-swipe switch, read live from the same
-    /// app-group key the Settings toggle writes.
-    private var sideSwipeQuickSwitchEnabled: Bool {
-        LCUtils.appGroupUserDefault.bool(forKey: "LCSideSwipeQuickSwitch")
+    /// Her handle-form choice from Settings: 0 the
+    /// expanded dock, 1 iPhone cards, 2 iPad grid.
+    private var handleExpandMode: Int {
+        LCUtils.appGroupUserDefault.integer(forKey: "LCHandleExpandMode")
     }
 
-    /// Her frosted-glass switch for the quick switch's
-    /// stage (Ann 2026-11-30: the blur that shipped
+    /// Her frosted-glass switch for the switcher's
+    /// backdrop (Ann 2026-11-30: the blur that shipped
     /// unconditionally, was ordered out, and returns
-    /// as her own setting). Off, the veil is the plain
-    /// dim it always was.
-    private var quickSwitchBlurEnabled: Bool {
+    /// as her own setting). Off, the backdrop is the
+    /// plain dim, the same depth as the dock's scrim.
+    private var switcherBlurEnabled: Bool {
         LCUtils.appGroupUserDefault.bool(forKey: "LCQuickSwitchBlur")
     }
 
     /// The blur's strength cap, from her transparency
     /// slider: the slider stores a transparency
     /// (default 30%, at most 90% — a fully transparent
-    /// blur would be no veil at all), so the strength
-    /// is what remains of it.
-    private var quickSwitchBlurStrength: CGFloat {
+    /// blur would be no backdrop at all), so the
+    /// strength is what remains of it.
+    private var switcherBlurStrength: CGFloat {
         let defaults = LCUtils.appGroupUserDefault
         let stored = defaults.object(forKey: "LCQuickSwitchBlurTransparency") as? Double
         let transparency = min(max(stored ?? 0.3, 0), 0.9)
         return CGFloat(1 - transparency)
     }
 
-    /// How far in (pt) a pull must reach to count as
-    /// fully summoned: the release gate, and the travel
-    /// the reveal progress is measured over.
-    private var quickSwitchPullTravel: CGFloat { 48 }
+    /// How far in (pt) a pull on the handle must reach
+    /// to open its form: the pull's whole travel — the
+    /// reveal progress is measured over it, and
+    /// reaching the end is what commits the open.
+    private var handlePullTravel: CGFloat { 48 }
 
-    private func handleQuickSwitch(phase: LCQuickSwitchPhase, travel: CGPoint, velocity: CGPoint) {
-        let onRight = hiddenHandle?.isOnRightSide ?? true
-        let inward = onRight ? -travel.x : travel.x
-        let progress = min(max(inward / quickSwitchPullTravel, 0), 1)
+    /// The handle's tap: with the switcher open it
+    /// closes it; otherwise it opens the form her
+    /// setting picks.
+    private func handleHandleTap() {
+        if appSwitcherView != nil {
+            dismissAppSwitcher()
+            return
+        }
+        if handleExpandMode == 0 {
+            expandDockFromHidden()
+        } else {
+            presentAppSwitcher(peeking: false)
+        }
+    }
+
+    /// The handle's pull, in its beats: the lean and
+    /// the locked pull both report .changed with the
+    /// inward travel (the stage answers from the first
+    /// millimetre), reaching the full travel reports
+    /// .ended and opens, and a pull that dies short or
+    /// converts to a move reports .cancelled and
+    /// retracts. The pull never selects anything.
+    private func handlePullOpen(phase: LCHandlePullPhase, inward: CGFloat) {
         switch phase {
-        case .prePull:
-            updateQuickSwitchPreDim(progress: progress)
-        case .prePullCancel:
-            clearQuickSwitchPreDim()
         case .began:
-            beginQuickSwitch()
-            // The same event's travel already counts
-            // (Ann 2026-11-30: no jump at the lock — the
-            // ribbon picks up from the distance the
-            // finger has already covered).
-            updateQuickSwitch(travel: travel, progress: progress)
+            // The lock itself changes nothing on stage;
+            // the .changed reports drive the reveal.
+            break
         case .changed:
-            updateQuickSwitch(travel: travel, progress: progress)
+            updateSwitcherPull(progress: min(max(inward / handlePullTravel, 0), 1))
         case .ended:
-            guard quickSwitchView != nil else { return }
-            // Released short of fully pulled in: the
-            // pull never committed — the ribbon settles
-            // back with the finger's own speed and
-            // nothing switches.
-            guard progress >= 1 else {
-                settleQuickSwitch(inwardVelocity: onRight ? -velocity.x : velocity.x)
-                return
-            }
-            // Flick projection (Ann 2026-11-30): a fast
-            // release commits the stop the slide was
-            // heading to, not just the one under the
-            // highlight at lift-off. The finger's
-            // remaining momentum is converted at the
-            // slide's own gearing over 0.18s and capped
-            // at two stops, so a wild flick cannot skip
-            // the list; below the speed threshold the
-            // release is deliberate and the nearest
-            // stop rules, exactly as before.
-            if abs(velocity.y) > 250 {
-                let momentum = -velocity.y / 80 * 0.18
-                let projected = quickSwitchPosition + min(max(momentum, -2), 2)
-                quickSwitchLastStep = min(max(Int(projected.rounded()), 0),
-                                           quickSwitchStops.count - 1)
-            }
-            let stop = quickSwitchStops[quickSwitchLastStep]
-            // The switched-to window grows out of the
-            // glass block, like dock switches grow out of
-            // their icon.
-            let from = quickSwitchView?.highlightRect
-            dismissQuickSwitch()
-            if let uuid = stop.uuid {
-                // Releasing on the app already in front
-                // is a no-op by design.
-                if uuid != frontAppUUID {
-                    _ = bringMultitaskViewToFront(uuid: uuid, from: from)
-                }
-            } else if frontAppUUID != nil {
-                // The Home stop, released while an app is
-                // in front: same as the dock's home tile.
-                minimizeAllWindows()
-            }
+            commitSwitcherPull()
         case .cancelled:
-            settleQuickSwitch(inwardVelocity: 0)
+            retractSwitcherPull()
         }
     }
 
-    private func updateQuickSwitch(travel: CGPoint, progress: CGFloat) {
-        guard let strip = quickSwitchView else { return }
-        // The reveal follows the finger exactly: veil
-        // and ribbon both scale with the pull, so
-        // pulling back out retracts them the same way.
-        strip.setReveal(progress)
-        scrubQuickSwitchVeil(quickSwitchDim, animator: quickSwitchDimAnimator, progress: progress)
-        // One stop per 80pt of finger travel, counted
-        // on the TOTAL drag (Ann 2026-11-30): the
-        // finger may wander well off the ribbon and
-        // the steps keep counting. The ribbon's own
-        // pitch is tighter than 80 — the gearing is
-        // deliberate (her word: the slide must travel
-        // further than the ribbon moves, or it does
-        // not feel like anything).
-        let raw = Double(quickSwitchStartIndex) - Double(travel.y) / 80
-        let clamped = min(max(raw, 0), Double(quickSwitchStops.count - 1))
-        quickSwitchPosition = clamped
-        strip.layoutItems(position: clamped)
-        let step = Int(clamped.rounded())
-        // Haptics start only once the pull is fully in
-        // (Ann 2026-11-30: summoning must not vibrate —
-        // a diagonal pull's vertical drift was ticking
-        // teeth, steps and end-stops before the ribbon
-        // was even out). The step is still tracked
-        // silently: it is the release's commit target,
-        // haptic or not. And everything is turned way
-        // down, crown-grade — the Watch's detents are
-        // barely-there ticks, and the old ones were,
-        // her word, too loud.
-        if progress >= 1 {
-            // The crown's teeth: a faint soft click
-            // every ~12pt of slide, like the ratchet
-            // under a Digital Crown — the slide itself
-            // is textured, not just its landings.
-            if abs(travel.y - quickSwitchLastRatchetY) >= 12 {
-                quickSwitchLastRatchetY = travel.y
-                quickSwitchRatchetFeedback?.impactOccurred(intensity: 0.15)
+    private func updateSwitcherPull(progress: CGFloat) {
+        guard !apps.isEmpty else { return }
+        if !switcherPullPeeking {
+            switcherPullPeeking = true
+            if handleExpandMode == 0 {
+                // The dock form has no peek of its own:
+                // the backdrop alone answers the pull,
+                // and the commit swaps it for the dock's
+                // own scrim as the dock expands.
+                guard let handle = hiddenHandle, let parent = handle.superview else { return }
+                buildSwitcherBackdropIfNeeded(in: parent)
+            } else {
+                presentAppSwitcher(peeking: true)
             }
-            if step != quickSwitchLastStep {
-                quickSwitchSelectionFeedback?.selectionChanged()
-            }
-            // Pushing against either end ticks a
-            // little firmer, once per arrival.
-            if raw < 0 {
-                if !quickSwitchPastStart {
-                    quickSwitchPastStart = true
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.55)
-                }
-            } else { quickSwitchPastStart = false }
-            if raw > Double(quickSwitchStops.count - 1) {
-                if !quickSwitchPastEnd {
-                    quickSwitchPastEnd = true
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.55)
-                }
-            } else { quickSwitchPastEnd = false }
-        } else {
-            // Keep the ratchet's baseline on the finger
-            // so the first tooth after the pull
-            // completes is a full 12pt away, not a
-            // burst.
-            quickSwitchLastRatchetY = travel.y
         }
-        quickSwitchLastStep = step
+        scrubSwitcherBackdrop(progress: progress)
+        if handleExpandMode != 0 {
+            appSwitcherView?.setReveal(progress)
+        }
     }
 
-    private func beginQuickSwitch() {
-        guard quickSwitchView == nil,
+    private func commitSwitcherPull() {
+        guard switcherPullPeeking else {
+            // A pull that crossed in a single event,
+            // with no lean reported first: open from
+            // rest, the same as a tap.
+            handleHandleTap()
+            return
+        }
+        switcherPullPeeking = false
+        if handleExpandMode == 0 {
+            removeSwitcherBackdrop(animated: true)
+            expandDockFromHidden()
+        } else if appSwitcherView != nil {
+            finishOpeningAppSwitcher()
+        }
+    }
+
+    private func retractSwitcherPull() {
+        guard switcherPullPeeking else { return }
+        switcherPullPeeking = false
+        // Nothing was frozen yet — peeking never hides
+        // a window — so the peek just fades back out.
+        tearDownAppSwitcher()
+    }
+
+    /// Build the switcher (and its backdrop) over the
+    /// handle's stage. Peeking builds it at reveal 0
+    /// under the pull's finger; a plain open builds it
+    /// and runs the whole opening at once.
+    private func presentAppSwitcher(peeking: Bool) {
+        guard appSwitcherView == nil,
               let handle = hiddenHandle,
-              let parent = handle.superview,
-              !apps.isEmpty else { return }
-        // The ribbon's order IS the expanded dock's
-        // order (the apps array only ever appends and
-        // removes; switching never reorders it), with
-        // Home appended as the last stop.
-        let stops: [(uuid: String?, name: String)] = apps.map { ($0.appUUID, $0.appName) }
-            + [(nil, "lc.multitask.quickSwitchHome".loc)]
-        quickSwitchStops = stops
-        // The starting stop: the app in front; from
-        // Home, the one most recently in front (the
-        // tracked previous app); else the first stop.
-        let start = frontAppUUID.flatMap { uuid in apps.firstIndex { $0.appUUID == uuid } }
-            ?? previousAppUUID.flatMap { uuid in apps.firstIndex { $0.appUUID == uuid } }
-            ?? 0
-        quickSwitchStartIndex = start
-        quickSwitchPosition = Double(start)
-        quickSwitchLastStep = start
-        quickSwitchPastStart = false
-        quickSwitchPastEnd = false
-
-        // The whole stage veils over under the ribbon
-        // (Ann 2026-11-30: a full veil, no plate or
-        // panel behind the icons — she found the
-        // fading plate ugly). It takes no touches; the
-        // session's one finger is already on the handle.
-        // A pre-pull veil already on stage is adopted
-        // as this session's veil — it is already
-        // showing exactly this progress's worth.
-        let dim: UIView
-        if let preDim = quickSwitchPreDim {
-            quickSwitchPreDim = nil
-            dim = preDim
-            quickSwitchDimAnimator = quickSwitchPreDimAnimator
-            quickSwitchPreDimAnimator = nil
-        } else {
-            let veil = makeQuickSwitchVeil(in: parent)
-            dim = veil.view
-            quickSwitchDimAnimator = veil.animator
+              let parent = handle.superview else { return }
+        guard !apps.isEmpty else {
+            if !peeking { expandDockFromHidden() }
+            return
         }
-        quickSwitchDim = dim
+        buildSwitcherBackdropIfNeeded(in: parent)
+        switcherFrontUUID = frontAppUUID
+        // Cards in dock order, Home last — the order
+        // the dock itself uses. Snapshots come from
+        // the cache (see the snapshot section below);
+        // an app with no cached photo is captured live
+        // here, while its window is still on stage.
+        let current = frontAppUUID ?? previousAppUUID
+        var items: [LCMultitaskSwitcherView.Item] = apps.map { app in
+            LCMultitaskSwitcherView.Item(
+                uuid: app.appUUID, name: app.appName,
+                icon: switcherIcon(for: app),
+                snapshot: switcherSnapshot(for: app))
+        }
+        items.append(LCMultitaskSwitcherView.Item(
+            uuid: nil, name: "lc.multitask.quickSwitchHome".loc, icon: nil, snapshot: nil))
+        let switcher = LCMultitaskSwitcherView(
+            style: handleExpandMode == 2 ? .ipad : .iphone,
+            items: items, currentUUID: current)
+        switcher.frame = parent.bounds
+        switcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        switcher.onSelect = { [weak self] uuid, rect in
+            self?.switcherDidSelect(uuid: uuid, cardRect: rect)
+        }
+        switcher.onCloseApp = { [weak self] uuid in
+            self?.switcherDidClose(uuid: uuid)
+        }
+        switcher.onHome = { [weak self] in self?.switcherDidChooseHome() }
+        switcher.onDismiss = { [weak self] in self?.dismissAppSwitcher() }
+        parent.addSubview(switcher)
+        parent.bringSubviewToFront(handle)
+        appSwitcherView = switcher
+        switcher.setReveal(0)
+        if !peeking {
+            finishOpeningAppSwitcher()
+        }
+    }
 
-        let strip = LCDockQuickSwitchView(frame: parent.bounds)
-        strip.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        strip.iconSize = adaptiveIconSize
-        strip.isOnRightSide = handle.isOnRightSide
-        // The ribbon rides 30pt above the handle,
-        // clamped so its visible stops always fit on
-        // screen even when the handle is parked near a
-        // corner. The rise is the loupe's trick (Ann
-        // 2026-11-30: the selected icon sat under her
-        // thumb and she could not see it) — one half
-        // of her A+B fix; the other half is the
-        // column's inward rest inside the strip.
-        let halfSpan = (adaptiveIconSize * 0.92) * 2.3
-        strip.centerY = min(max(handle.center.y - 30, parent.safeAreaInsets.top + halfSpan),
-                            parent.bounds.height - parent.safeAreaInsets.bottom - halfSpan)
-        strip.items = stops.map { LCDockQuickSwitchView.Item(name: $0.name, icon: nil) }
-        // Icons: the dock's cache first (a running app
-        // has almost always rendered in the dock
-        // already); misses load the way the dock loads
-        // them and land when they land.
-        let darkIcon = LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
-        for (index, app) in apps.enumerated() {
-            let cacheKey = "\(app.appName)_\(app.appUUID)"
-            if let icon = IconCacheManager.shared.getIcon(for: cacheKey) {
-                strip.setIcon(icon, at: index)
-            } else if let info = app.appInfo {
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let icon = info.iconIsDarkIcon(darkIcon)
-                    if let icon { IconCacheManager.shared.setIcon(icon, for: cacheKey) }
-                    DispatchQueue.main.async { [weak strip] in
-                        strip?.setIcon(icon, at: index)
-                    }
+    /// The second half of opening, shared by the tap
+    /// and the committed pull: freeze the live windows
+    /// (the cards are stills; nothing under the
+    /// switcher renders), settle the backdrop, and
+    /// spring the cards in.
+    private func finishOpeningAppSwitcher() {
+        guard let switcher = appSwitcherView else { return }
+        freezeSwitcherWindows()
+        settleSwitcherBackdrop()
+        switcher.animateIn()
+    }
+
+    private func freezeSwitcherWindows() {
+        switcherHiddenWindows = apps.compactMap { app in
+            guard let view = app.view else { return nil }
+            return (view: view, wasHidden: view.isHidden)
+        }
+        for entry in switcherHiddenWindows where !entry.wasHidden {
+            entry.view.isHidden = true
+        }
+    }
+
+    private func unfreezeSwitcherWindows() {
+        for entry in switcherHiddenWindows where !entry.wasHidden {
+            entry.view.isHidden = false
+        }
+        switcherHiddenWindows = []
+    }
+
+    /// A card was tapped. The target stays hidden for
+    /// now: the bring-to-front path grows it out of
+    /// its card itself, the way it grows minimized
+    /// apps out of their dock icons. Every other
+    /// window is restored first.
+    private func switcherDidSelect(uuid: String?, cardRect: CGRect) {
+        guard let uuid else { switcherDidChooseHome(); return }
+        let target = apps.first(where: { $0.appUUID == uuid })?.view
+        let wasFront = uuid == switcherFrontUUID
+        for entry in switcherHiddenWindows where !entry.wasHidden {
+            if entry.view !== target {
+                entry.view.isHidden = false
+            }
+        }
+        switcherHiddenWindows = []
+        tearDownAppSwitcher()
+        if wasFront {
+            // Already in front: no switch, just unfreeze.
+            target?.isHidden = false
+        } else {
+            _ = bringMultitaskViewToFront(uuid: uuid, from: cardRect)
+        }
+    }
+
+    /// A card was swiped away: close its app through
+    /// the same path as the dock's red X. The switcher
+    /// has already removed the card itself.
+    private func switcherDidClose(uuid: String) {
+        pruneSwitcherSnapshot(uuid: uuid)
+        let wasLast = apps.count <= 1
+        _ = MultitaskManager.terminateApp(container: uuid)
+        if wasLast {
+            dismissAppSwitcher()
+        }
+    }
+
+    private func switcherDidChooseHome() {
+        unfreezeSwitcherWindows()
+        tearDownAppSwitcher()
+        minimizeAllWindows()
+    }
+
+    /// The plain way out (backdrop tap, handle tap
+    /// while open, the handle itself going away):
+    /// every window comes back exactly as it was.
+    private func dismissAppSwitcher() {
+        switcherPullPeeking = false
+        unfreezeSwitcherWindows()
+        tearDownAppSwitcher()
+    }
+
+    private func tearDownAppSwitcher() {
+        let switcher = appSwitcherView
+        appSwitcherView = nil
+        switcherFrontUUID = nil
+        if let switcher {
+            UIView.animate(withDuration: 0.18, animations: {
+                switcher.alpha = 0
+            }, completion: { _ in
+                switcher.removeFromSuperview()
+            })
+        }
+        removeSwitcherBackdrop(animated: true)
+    }
+
+    /// The switcher's card icons, from the same cache
+    /// the dock reads; a miss loads the way the dock
+    /// loads and lands on the card when it lands.
+    private func switcherIcon(for app: DockAppModel) -> UIImage? {
+        let cacheKey = "\(app.appName)_\(app.appUUID)"
+        if let icon = IconCacheManager.shared.getIcon(for: cacheKey) {
+            return icon
+        }
+        if let info = app.appInfo {
+            let darkIcon = LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let icon = info.iconIsDarkIcon(darkIcon) else { return }
+                IconCacheManager.shared.setIcon(icon, for: cacheKey)
+                DispatchQueue.main.async { [weak self] in
+                    self?.appSwitcherView?.setIcon(icon, for: app.appUUID)
                 }
             }
         }
-        strip.setIcon(Self.quickSwitchHomeIcon(size: adaptiveIconSize), at: stops.count - 1)
-        parent.addSubview(strip)
-        parent.bringSubviewToFront(handle)
-        quickSwitchView = strip
-        strip.layoutItems(position: Double(start))
-        // No summon animation: the pull that follows
-        // drives the reveal from its own travel, in the
-        // same event that created the session.
-        strip.setReveal(0)
-        let selection = UISelectionFeedbackGenerator()
-        selection.prepare()
-        quickSwitchSelectionFeedback = selection
-        let ratchet = UIImpactFeedbackGenerator(style: .soft)
-        ratchet.prepare()
-        quickSwitchRatchetFeedback = ratchet
-        quickSwitchLastRatchetY = 0
+        return nil
     }
 
-    /// One stage veil, in whichever material her
-    /// setting picks. Frosted glass (her switch on): a
-    /// dark material blur whose strength lives in an
-    /// animator's fraction, so the pull scrubs the
-    /// blur itself, capped at her transparency's
-    /// complement — the stage keeps its colours but
-    /// loses every detail that fought the icons, the
-    /// way iOS blurs the whole stage for Spotlight and
-    /// long-press menus. Plain (her switch off): the
-    /// black dim at a fifth, as it always was. Either
-    /// kind only lives for the length of a gesture, so
-    /// it costs nothing at rest.
-    private func makeQuickSwitchVeil(in parent: UIView)
+    // MARK: - Switcher backdrop
+
+    /// One switcher backdrop, in whichever material
+    /// her setting picks. Frosted glass (her switch
+    /// on): a dark material blur whose strength lives
+    /// in an animator's fraction, capped at her
+    /// transparency's complement — the stage keeps its
+    /// colours but loses every detail that fought the
+    /// cards, the way iOS blurs the stage behind its
+    /// own switcher. Plain (her switch off): the black
+    /// dim at a fifth, the dock scrim's depth. The
+    /// backdrop takes no touches; the switcher above
+    /// it fields them.
+    private func makeSwitcherBackdrop(in parent: UIView)
         -> (view: UIView, animator: UIViewPropertyAnimator?) {
-        if quickSwitchBlurEnabled {
+        if switcherBlurEnabled {
             let veil = UIVisualEffectView(effect: nil)
             veil.frame = parent.bounds
             veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -836,7 +842,7 @@ class AppInfoProvider {
             }
             animator.pausesOnCompletion = true
             animator.fractionComplete = 0
-            quickSwitchVeilStrength = quickSwitchBlurStrength
+            switcherBackdropStrength = switcherBlurStrength
             return (veil, animator)
         }
         let dim = UIView(frame: parent.bounds)
@@ -848,128 +854,183 @@ class AppInfoProvider {
         return (dim, nil)
     }
 
-    /// Drive one veil to a pull progress: the blur
-    /// scrubs its animator (scaled by her strength
-    /// cap), the plain dim fades its alpha.
-    private func scrubQuickSwitchVeil(_ dim: UIView?, animator: UIViewPropertyAnimator?, progress: CGFloat) {
-        if let animator {
-            animator.fractionComplete = progress * quickSwitchVeilStrength
-        } else {
-            dim?.alpha = 0.20 * progress
-        }
-    }
-
-    private func updateQuickSwitchPreDim(progress: CGFloat) {
-        guard let handle = hiddenHandle, let parent = handle.superview else { return }
-        if quickSwitchPreDim == nil {
-            let veil = makeQuickSwitchVeil(in: parent)
-            quickSwitchPreDim = veil.view
-            quickSwitchPreDimAnimator = veil.animator
+    private func buildSwitcherBackdropIfNeeded(in parent: UIView) {
+        guard switcherBackdrop == nil else { return }
+        let made = makeSwitcherBackdrop(in: parent)
+        switcherBackdrop = made.view
+        switcherBackdropAnimator = made.animator
+        if let handle = hiddenHandle {
             parent.bringSubviewToFront(handle)
         }
-        scrubQuickSwitchVeil(quickSwitchPreDim, animator: quickSwitchPreDimAnimator, progress: progress)
     }
 
-    private func clearQuickSwitchPreDim() {
-        guard let dim = quickSwitchPreDim else { return }
-        quickSwitchPreDim = nil
-        let animator = quickSwitchPreDimAnimator
-        quickSwitchPreDimAnimator = nil
-        UIView.animate(withDuration: 0.15, animations: {
-            dim.alpha = 0
-        }, completion: { _ in
-            animator?.stopAnimation(true)
-            dim.removeFromSuperview()
-        })
-    }
-
-    private func dismissQuickSwitch() {
-        clearQuickSwitchPreDim()
-        guard let strip = quickSwitchView else { return }
-        quickSwitchView = nil
-        let dim = quickSwitchDim
-        quickSwitchDim = nil
-        let dimAnimator = quickSwitchDimAnimator
-        quickSwitchDimAnimator = nil
-        quickSwitchStops = []
-        quickSwitchSelectionFeedback = nil
-        quickSwitchRatchetFeedback = nil
-        UIView.animate(withDuration: 0.18, animations: {
-            strip.setReveal(0)
-            dim?.alpha = 0
-        }, completion: { _ in
-            strip.removeFromSuperview()
-            dimAnimator?.stopAnimation(true)
-            dim?.removeFromSuperview()
-        })
-    }
-
-    /// The uncommitted end of a pull (released short, or
-    /// the drag converted to a move): the ribbon springs
-    /// back into the edge carrying the finger's own
-    /// speed, so the retreat continues the motion
-    /// instead of restarting from a standstill (Ann
-    /// 2026-11-30: the joins must be smooth).
-    private func settleQuickSwitch(inwardVelocity: CGFloat) {
-        guard let strip = quickSwitchView else { return }
-        quickSwitchView = nil
-        let dim = quickSwitchDim
-        quickSwitchDim = nil
-        let dimAnimator = quickSwitchDimAnimator
-        quickSwitchDimAnimator = nil
-        quickSwitchStops = []
-        quickSwitchSelectionFeedback = nil
-        quickSwitchRatchetFeedback = nil
-        let progress = strip.revealProgress
-        guard progress > 0.01 else {
-            strip.removeFromSuperview()
-            dimAnimator?.stopAnimation(true)
-            dim?.removeFromSuperview()
-            return
+    /// Drive the backdrop to a pull progress: the blur
+    /// scrubs its strength and fades in, the plain dim
+    /// just deepens.
+    private func scrubSwitcherBackdrop(progress: CGFloat) {
+        if let animator = switcherBackdropAnimator {
+            animator.fractionComplete = progress * switcherBackdropStrength
+            switcherBackdrop?.alpha = progress
+        } else {
+            switcherBackdrop?.alpha = 0.20 * progress
         }
-        // Spring velocity in the animator's units (full
-        // distance per second): the finger's progress
-        // speed, signed toward closing, over the
-        // distance left to close.
-        let closingSpeed = -inwardVelocity / quickSwitchPullTravel
-        let springVelocity = min(max(closingSpeed / progress, -3), 3)
-        UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.85,
-                       initialSpringVelocity: springVelocity,
-                       options: [.beginFromCurrentState, .allowUserInteraction], animations: {
-            strip.setReveal(0)
-            dim?.alpha = 0
-        }, completion: { _ in
-            strip.removeFromSuperview()
-            dimAnimator?.stopAnimation(true)
-            dim?.removeFromSuperview()
-        })
     }
 
-    /// The Home stop's tile, drawn like the dock's home
-    /// button (same corner ratio, a house glyph on a
-    /// faint primary fill) so the ribbon and the dock
-    /// read as one family.
-    private static func quickSwitchHomeIcon(size: CGFloat) -> UIImage {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = UIScreen.main.scale
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
-        return renderer.image { _ in
-            let rect = CGRect(x: 0, y: 0, width: size, height: size)
-            let tile = UIBezierPath(roundedRect: rect, cornerRadius: size * 0.2667)
-            UIColor.label.withAlphaComponent(0.08).setFill()
-            tile.fill()
-            let config = UIImage.SymbolConfiguration(pointSize: size * 0.5, weight: .semibold)
-            if let glyph = UIImage(systemName: "house.fill", withConfiguration: config)?
-                .withTintColor(.label, renderingMode: .alwaysOriginal) {
-                glyph.draw(in: CGRect(
-                    x: (size - glyph.size.width) / 2,
-                    y: (size - glyph.size.height) / 2,
-                    width: glyph.size.width,
-                    height: glyph.size.height))
+    /// The backdrop at rest, fully open. A committed
+    /// pull is already here (its progress reached 1),
+    /// so this only visibly runs for tap opens.
+    private func settleSwitcherBackdrop() {
+        if let animator = switcherBackdropAnimator {
+            animator.fractionComplete = switcherBackdropStrength
+            UIView.animate(withDuration: 0.25) {
+                self.switcherBackdrop?.alpha = 1
+            }
+        } else {
+            UIView.animate(withDuration: 0.25) {
+                self.switcherBackdrop?.alpha = 0.20
             }
         }
     }
 
+    private func removeSwitcherBackdrop(animated: Bool) {
+        guard let backdrop = switcherBackdrop else { return }
+        switcherBackdrop = nil
+        let animator = switcherBackdropAnimator
+        switcherBackdropAnimator = nil
+        if animated {
+            UIView.animate(withDuration: 0.18, animations: {
+                backdrop.alpha = 0
+            }, completion: { _ in
+                animator?.stopAnimation(true)
+                backdrop.removeFromSuperview()
+            })
+        } else {
+            animator?.stopAnimation(true)
+            backdrop.removeFromSuperview()
+        }
+    }
+
+    // MARK: - Switcher snapshot cache
+
+    /// Still photos for the switcher's cards, one per
+    /// running app, refreshed at the moments an app's
+    /// picture is known-good rather than at the
+    /// switcher's open (Ann 2026-11-30: an app that
+    /// went to the back before it finished loading
+    /// must not be photographed mid-load). An app is
+    /// captured as it leaves the front, and again once
+    /// it has sat in front for a couple of seconds —
+    /// by then its loading screens are gone. A capture
+    /// that comes back near-uniform (a loading screen,
+    /// a blank page) never counts as a photo: the
+    /// cache keeps its older picture, and an app with
+    /// no picture at all gets the switcher's
+    /// placeholder card. Memory first, JPEGs in the
+    /// app-group container behind it, so the cache
+    /// survives relaunches of the host.
+    private var switcherSnapshots: [String: UIImage] = [:]
+    private var switcherSettleWork: [String: DispatchWorkItem] = [:]
+
+    private var switcherSnapshotDirectory: URL? {
+        guard let container = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: LCSharedUtils.appGroupID()) else { return nil }
+        let directory = container.appendingPathComponent("SwitcherSnapshots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    private func switcherSnapshot(for app: DockAppModel) -> UIImage? {
+        if let image = switcherSnapshots[app.appUUID] {
+            return image
+        }
+        if let directory = switcherSnapshotDirectory {
+            let file = directory.appendingPathComponent(app.appUUID + ".jpg")
+            if let image = UIImage(contentsOfFile: file.path) {
+                switcherSnapshots[app.appUUID] = image
+                return image
+            }
+        }
+        // No cached photo: one live capture, taken
+        // while the window is still on stage.
+        captureSwitcherSnapshot(for: app)
+        return switcherSnapshots[app.appUUID]
+    }
+
+    private func captureSwitcherSnapshot(for app: DockAppModel) {
+        guard let view = app.view, !view.isHidden,
+              view.bounds.width > 10, view.bounds.height > 10 else { return }
+        let maxSide: CGFloat = 760
+        let scale = min(1, maxSide / max(view.bounds.width, view.bounds.height))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(size: view.bounds.size, format: format).image { _ in
+            view.drawViewHierarchy(in: view.bounds, afterScreenUpdates: false)
+        }
+        guard isUsableSwitcherSnapshot(image) else { return }
+        switcherSnapshots[app.appUUID] = image
+        if let directory = switcherSnapshotDirectory {
+            let file = directory.appendingPathComponent(app.appUUID + ".jpg")
+            DispatchQueue.global(qos: .utility).async {
+                if let data = image.jpegData(compressionQuality: 0.72) {
+                    try? data.write(to: file, options: .atomic)
+                }
+            }
+        }
+    }
+
+    /// A near-uniform frame is not a photo (Ann
+    /// 2026-11-30): loading screens and blank pages
+    /// are one flat colour; real content never is.
+    /// Judged on an 8×8 shrink's luminance spread.
+    private func isUsableSwitcherSnapshot(_ image: UIImage) -> Bool {
+        guard let cgImage = image.cgImage else { return false }
+        let side = 8
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(data: &pixels, width: side, height: side,
+                                      bitsPerComponent: 8, bytesPerRow: side * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return false
+        }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var luminances: [Double] = []
+        for index in stride(from: 0, to: pixels.count, by: 4) {
+            luminances.append(0.299 * Double(pixels[index])
+                + 0.587 * Double(pixels[index + 1])
+                + 0.114 * Double(pixels[index + 2]))
+        }
+        let mean = luminances.reduce(0, +) / Double(luminances.count)
+        let variance = luminances.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(luminances.count)
+        return variance.squareRoot() > 6
+    }
+
+    /// The settle capture: an app that has just come
+    /// to the front is photographed once it has sat
+    /// there two seconds — loading screens have
+    /// passed by then. Switching away first leaves the
+    /// leaving capture (taken at the switch itself) as
+    /// that app's photo.
+    private func scheduleSwitcherSettleSnapshot(uuid: String) {
+        switcherSettleWork[uuid]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.frontAppUUID == uuid,
+                  let app = self.apps.first(where: { $0.appUUID == uuid }) else { return }
+            self.captureSwitcherSnapshot(for: app)
+        }
+        switcherSettleWork[uuid] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    private func pruneSwitcherSnapshot(uuid: String) {
+        switcherSettleWork[uuid]?.cancel()
+        switcherSettleWork[uuid] = nil
+        switcherSnapshots[uuid] = nil
+        if let directory = switcherSnapshotDirectory {
+            try? FileManager.default.removeItem(
+                at: directory.appendingPathComponent(uuid + ".jpg"))
+        }
+    }
     private func syncHiddenHandle(dockFrame: CGRect, isOnRightSide: Bool) {
         // The last condition is the takeover guard: while an
         // external multitask UI （微珠） has the dock surface
@@ -987,9 +1048,9 @@ class AppInfoProvider {
             handle = existing
         } else {
             handle = LCHiddenDockHandleView()
-            handle.onExpand = { [weak self] in self?.expandDockFromHidden() }
-            handle.onQuickSwitch = { [weak self] phase, travel, velocity in
-                self?.handleQuickSwitch(phase: phase, travel: travel, velocity: velocity)
+            handle.onExpand = { [weak self] in self?.handleHandleTap() }
+            handle.onPullOpen = { [weak self] phase, inward in
+                self?.handlePullOpen(phase: phase, inward: inward)
             }
             handle.onMoveEnd = { [weak self] centerY, isOnRightSide in self?.moveHiddenDock(centerY: centerY, isOnRightSide: isOnRightSide) }
             hiddenHandle = handle
@@ -1001,7 +1062,7 @@ class AppInfoProvider {
         handle.isOnRightSide = isOnRightSide
         handle.dragVerticalMargin = Constants.dockVerticalMargin
         handle.useLiquidGlass = SharedModel.isLiquidGlassEnabled
-        handle.sideSwipeEnabled = sideSwipeQuickSwitchEnabled
+        handle.pullOpenTravel = handlePullTravel
         // The handle is the collapsed dock (Ann 2026-11-25):
         // the collapsed height, only the width is squeezed —
         // and it follows the dock's size when that is resized.
@@ -1216,7 +1277,8 @@ class AppInfoProvider {
         
         DispatchQueue.main.async {
             self.apps.removeAll { $0.appUUID == appUUID }
-            
+            self.pruneSwitcherSnapshot(uuid: appUUID)
+
             if self.apps.isEmpty {
                 self.hideDock()
             } else if self.isVisible {
@@ -1446,6 +1508,14 @@ class AppInfoProvider {
             return false
         }
 
+        // The app leaving the front is photographed as
+        // it goes — the switcher cache's leaving shot,
+        // taken while its window is still on stage.
+        if let front = frontAppUUID, front != uuid,
+           let leaving = apps.first(where: { $0.appUUID == front }) {
+            captureSwitcherSnapshot(for: leaving)
+        }
+
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
                 passURLSchemeToView(targetView)
@@ -1458,10 +1528,14 @@ class AppInfoProvider {
                 // can never ride back in with it (Ann 2026-11-24).
                 syncTapOutsideScrim()
                 updateStatusBarFix()
+                // The newcomer is photographed once it
+                // has settled in front (see the snapshot
+                // cache): not now, mid-arrival.
+                scheduleSwitcherSettleSnapshot(uuid: uuid)
                 return true
             }
         }
-        
+
         return false
     }
 
@@ -1630,6 +1704,11 @@ class AppInfoProvider {
     
     @objc public func minimizeAllWindows(except: DecoratedAppSceneViewController? = nil) {
         DispatchQueue.main.async {
+            // Going home photographs the front app as it
+            // leaves — the switcher cache's leaving shot.
+            if except == nil, let index = self.frontAppIndex() {
+                self.captureSwitcherSnapshot(for: self.apps[index])
+            }
             self.apps.forEach { app in
                 if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
                    vc != except {
@@ -2458,19 +2537,23 @@ enum LCBreathingLightColor: String, CaseIterable {
 /// liquid glass where the dock uses it, the frosted blur
 /// otherwise (Ann 2026-11-25, later: the two read as different
 /// materials side by side).
-/// The phases of the handle's quick-switch session,
-/// fed from its pan recognizer to the manager.
-enum LCQuickSwitchPhase {
-    case began, changed, ended, cancelled
-    /// Before the direction lock: the drag is leaning
-    /// inward but is not a pull yet. The manager answers
-    /// with the pre-pull dim, so the finger is never
-    /// moving over a dead stage.
-    case prePull
-    /// A pre-pull that will never become a pull (the
-    /// drag locked to a move, or ended undecided): the
-    /// pre-dim goes away.
-    case prePullCancel
+/// The beats of the handle's pull-to-open, fed from
+/// its pan recognizer to the manager. The pull only
+/// ever opens the handle's form — it selects nothing
+/// (Ann 2026-11-30: slide-to-open yes, hold-to-select
+/// no).
+enum LCHandlePullPhase {
+    /// The drag locked to an inward pull.
+    case began
+    /// The lean and the locked pull reporting their
+    /// inward travel: the manager's stage answers from
+    /// the first millimetre, before the lock included.
+    case changed
+    /// The pull reached its full travel: open now.
+    case ended
+    /// The pull died short, or converted to a move:
+    /// retract whatever the lean had shown.
+    case cancelled
 }
 
 private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate {
@@ -2487,19 +2570,15 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     // flat (Ann 2026-11-25), so the two states share one
     // height and one center line.
 
-    /// A tap: expand the dock directly from the handle.
+    /// A tap: the manager opens the handle's form (or
+    /// closes the switcher, when a tap lands with it
+    /// open).
     var onExpand: (() -> Void)?
-    /// The quick switcher's session, driven by the pan
-    /// once it locks to an inward pull: began / changed /
-    /// ended / cancelled, carrying the finger's travel
-    /// from its drag start and, at the end, its velocity.
-    var onQuickSwitch: ((LCQuickSwitchPhase, CGPoint, CGPoint) -> Void)?
-    /// Side-swipe quick switch (Ann 2026-11-30), fed by
-    /// the manager from the Settings switch: on, an
-    /// inward drag on the handle is a quick-switch pull
-    /// instead of a move; off, the handle only taps and
-    /// drags, exactly as before the switcher existed.
-    var sideSwipeEnabled = false
+    /// The pull-to-open session, driven by the pan
+    /// once it leans or locks inward: the beats carry
+    /// the drag's inward travel in points, for the
+    /// manager to measure progress with.
+    var onPullOpen: ((LCHandlePullPhase, CGFloat) -> Void)?
     /// The handle was dropped and snapped: it rests at this
     /// center Y, on this side of the screen.
     var onMoveEnd: ((CGFloat, Bool) -> Void)?
@@ -2711,13 +2790,17 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     private let gripBottomSegment = UIView()
     private var idleTimer: Timer?
     private var dragStartCenter: CGPoint = .zero
-    private var dragMode: Int = 0 // 0 undecided, 2 move, 3 quick-switch pull
+    private var dragMode: Int = 0 // 0 undecided, 2 move, 3 pull-to-open, 4 spent (the pull opened its form)
     /// Whether this drag has already told the manager
-    /// it is leaning inward (the pre-pull dim is on
+    /// it is leaning inward (the pull's peek is on
     /// stage): a drag that then becomes a move, or
-    /// ends undecided, must tell it to take the dim
+    /// ends undecided, must tell it to take the peek
     /// back.
-    private var dragPrePullSent = false
+    private var pullPeekSent = false
+    /// How far in (pt) a pull must reach to open, fed
+    /// by the manager like the drag margin: this view
+    /// predates the multitask availability boundary.
+    var pullOpenTravel: CGFloat = 48
     /// The travel a converted drag (pull turned move)
     /// had already spent when it changed its mind: the
     /// move math runs on the travel past this point, so
@@ -2916,89 +2999,83 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
         onExpand?()
     }
 
-    /// The pan (Ann 2026-11-25, later; arbitration added
+    /// The pan (Ann 2026-11-25, later; arbitration
     /// 2026-11-30): a move drag follows the finger in
     /// every direction, inside the same vertical bounds
     /// the dock itself is clamped to — where it can be
     /// dragged is exactly where it can land, so the sync
     /// after the drop never shifts it. On release it
     /// snaps magnetically to the nearest screen edge, and
-    /// only the landed snap is reported. With side-swipe
-    /// quick switch on, the direction lock can claim the
-    /// drag for the switcher instead (mode 3 above).
+    /// only the landed snap is reported. An inward drag
+    /// is a pull-to-open instead (mode 3): it reports its
+    /// travel to the manager, whose stage answers as the
+    /// pull deepens, and reaching the full travel opens
+    /// the handle's form on the spot — the pull selects
+    /// nothing, and the rest of that drag is spent.
     @objc private func handlePan(_ gesture: UIPanGestureRecognizer) {
         let translation = gesture.translation(in: superview)
+        let inward = isOnRightSide ? -translation.x : translation.x
+        let vertical = abs(translation.y)
         switch gesture.state {
         case .began:
             dragStartCenter = center
             dragBase = .zero
             dragMode = 0
-            dragPrePullSent = false
+            pullPeekSent = false
         case .changed:
             if dragMode == 0 {
-                if sideSwipeEnabled {
-                    // The direction lock (Ann 2026-11-30,
-                    // Weizhu's FMBeadPanIntent thresholds,
-                    // which she asked to mirror): the
-                    // drag's first clear direction decides
-                    // what the drag IS — inward starts a
-                    // quick-switch pull, vertical starts a
-                    // move — and it stays that thing. A
-                    // merely diagonal start is neither yet
-                    // and keeps waiting.
-                    let inward = isOnRightSide ? -translation.x : translation.x
-                    let vertical = abs(translation.y)
-                    // Before the lock, an inward lean is
-                    // already answered (the pre-pull
-                    // dim): the finger is never moving
-                    // over a dead stage.
-                    if inward > 0 {
-                        dragPrePullSent = true
-                        onQuickSwitch?(.prePull, translation, .zero)
+                // The direction lock (Ann 2026-11-30,
+                // Weizhu's FMBeadPanIntent thresholds,
+                // which she asked to mirror): the drag's
+                // first clear direction decides what the
+                // drag IS — inward starts a pull, vertical
+                // (or outward) starts a move — and it
+                // stays that thing. A merely diagonal
+                // start is neither yet and keeps waiting.
+                // Before the lock, an inward lean is
+                // already answered (the pull's peek): the
+                // finger is never moving over a dead stage.
+                if inward > 0 {
+                    pullPeekSent = true
+                    onPullOpen?(.changed, inward)
+                }
+                if inward >= 6, inward > vertical {
+                    dragMode = 3
+                    pullPeekSent = false
+                    onPullOpen?(.began, inward)
+                } else if vertical >= 8, vertical > inward * 1.2 {
+                    if pullPeekSent {
+                        pullPeekSent = false
+                        onPullOpen?(.cancelled, inward)
                     }
-                    if inward >= 6, inward > vertical {
-                        dragMode = 3
-                        dragPrePullSent = false
-                        onQuickSwitch?(.began, translation, .zero)
-                    } else if vertical >= 8, vertical > inward * 1.2 {
-                        if dragPrePullSent {
-                            dragPrePullSent = false
-                            onQuickSwitch?(.prePullCancel, translation, .zero)
-                        }
-                        beginMoveDrag()
-                    }
-                } else if hypot(translation.x, translation.y) > 8 {
+                    beginMoveDrag()
+                } else if inward <= -8, abs(translation.x) > vertical {
                     beginMoveDrag()
                 }
             }
             if dragMode == 3 {
-                let inward = isOnRightSide ? -translation.x : translation.x
-                let vertical = abs(translation.y)
                 // A pull that turns into a big vertical
-                // slide becomes a move after all (Weizhu
-                // converts the same way) — but only while
-                // the pull is still shallow. Weizhu's pull
-                // only opens its drawer; selection there
-                // is a separate gesture, so its conversion
-                // can watch the whole pull. Here the same
-                // drag goes on to slide through the stops,
-                // where long vertical travel is the norm:
-                // past half the summon travel the drag
-                // belongs to the switcher until it ends
-                // (Ann's first device test: conversions
-                // kept cutting her slides off mid-way).
-                // In the shallow window the session is
-                // cancelled and this same drag takes the
-                // handle over from where it stands — the
-                // spent travel becomes the move's base,
-                // so the handle does not jump.
+                // slide while still shallow becomes a move
+                // after all (Weizhu converts the same
+                // way): the pull is cancelled and this
+                // same drag takes the handle over from
+                // where it stands — the spent travel
+                // becomes the move's base, so the handle
+                // does not jump. Deeper in, the pull is
+                // committed to opening.
                 if inward < 24, vertical > 38, vertical > inward * 1.4 {
-                    onQuickSwitch?(.cancelled, translation, .zero)
+                    onPullOpen?(.cancelled, inward)
                     dragBase = translation
                     dragStartCenter = center
                     beginMoveDrag()
                 } else {
-                    onQuickSwitch?(.changed, translation, .zero)
+                    onPullOpen?(.changed, inward)
+                    if inward >= pullOpenTravel {
+                        // Opened: the rest of this drag
+                        // belongs to whatever just opened.
+                        dragMode = 4
+                        onPullOpen?(.ended, inward)
+                    }
                 }
             }
             if dragMode == 2, let superview {
@@ -3018,15 +3095,16 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
             }
         case .ended, .cancelled, .failed:
             if dragMode == 3 {
-                onQuickSwitch?(gesture.state == .ended ? .ended : .cancelled,
-                               translation, gesture.velocity(in: superview))
+                // Released short of the full travel: the
+                // peek retracts, nothing opens.
+                onPullOpen?(.cancelled, inward)
             } else if dragMode == 2 {
                 snapToNearestEdge(gesture)
-            } else if dragPrePullSent {
+            } else if pullPeekSent {
                 // The drag died still undecided, leaning
-                // inward: the pre-dim goes back.
-                dragPrePullSent = false
-                onQuickSwitch?(.prePullCancel, translation, .zero)
+                // inward: the peek goes back.
+                pullPeekSent = false
+                onPullOpen?(.cancelled, inward)
             }
             restartIdleTimer()
         default:
@@ -3070,259 +3148,6 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
             // Landed: flush against the edge; report.
             self.isFloating = false
             self.onMoveEnd?(self.center.y, toRight)
-        }
-    }
-}
-
-// MARK: - Handle quick switcher ribbon
-
-/// The handle's quick switcher ribbon (Ann 2026-11-30):
-/// the running apps' icons on a shallow arc at the
-/// screen edge, pulled out of the hidden dock's
-/// handle by an inward swipe. Modelled on the macOS
-/// Dock's magnification: the icon at the centre is
-/// the largest, its two neighbours are smaller and
-/// translucent, anything further has faded out
-/// entirely — only three stops are ever really
-/// visible. The arc is SHALLOW (the centre stop sits
-/// about 12pt further in from the edge than the
-/// ends): her first sketch's deep arc was cut back
-/// to the Dock's gentle wave at her word. A lens in
-/// Weizhu's single-column construction lies over the
-/// centre stop, with the highlighted app's name in a
-/// chip beside it. The lens and the chip stay at the
-/// centre while the icons travel through them: the
-/// finger's drag scrolls the ribbon, it does not
-/// drag the lens. Pure display: this view takes no
-/// touches; the handle's pan recognizer drives it
-/// through the manager, which feeds it every value
-/// it needs (icon size, side, centre).
-private final class LCDockQuickSwitchView: UIView {
-    struct Item {
-        let name: String
-        var icon: UIImage?
-    }
-
-    var items: [Item] = [] {
-        didSet { rebuildItemViews() }
-    }
-    /// The dock's icon size, fed by the manager.
-    var iconSize: CGFloat = 54
-    var isOnRightSide = true
-    /// The centre stop's Y in this view's coordinates,
-    /// fed by the manager (the handle's centre, clamped
-    /// there so the ribbon always fits on screen).
-    var centerY: CGFloat = 0
-
-    /// The glass block's frame — the rect a switched-to
-    /// window grows out of, in the same coordinates the
-    /// manager's parent uses (this view fills it).
-    var highlightRect: CGRect { glassBlock.frame }
-
-    private let glassBlock = UIView()
-    private let glassRim = CAGradientLayer()
-    private let glassRimRing = CAShapeLayer()
-    private var glassBlockSize: CGFloat = 0
-    private let nameChip = UIView()
-    private let nameLabel = UILabel()
-    private var itemViews: [UIView] = []
-    private var lastNamedIndex = -1
-
-    /// The current scroll position, in stop units: the
-    /// fractional index sitting at the centre.
-    private(set) var position: Double = 0
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        // The lens is Weizhu's construction, verbatim
-        // in spirit (Ann 2026-11-30, after two builds
-        // of system glass read wrong on her device —
-        // an effect view over the dimmed stage samples
-        // mostly darkness and comes out flat): no
-        // effect view at all, just a translucent white
-        // fill, a gradient bright rim and a soft
-        // shadow. That is what makes it read as a
-        // liquid-glass magnifier on any backdrop, on
-        // any system version.
-        glassBlock.backgroundColor = UIColor { traits in
-            traits.userInterfaceStyle == .dark
-                ? UIColor.white.withAlphaComponent(0.16)
-                : UIColor.white.withAlphaComponent(0.26)
-        }
-        glassBlock.layer.shadowColor = UIColor.black.cgColor
-        glassBlock.layer.shadowOpacity = 0.18
-        glassBlock.layer.shadowRadius = 8
-        glassBlock.layer.shadowOffset = CGSize(width: 0, height: 2)
-        glassRim.colors = [UIColor.white.withAlphaComponent(0.9).cgColor,
-                           UIColor.white.withAlphaComponent(0.2).cgColor]
-        glassRim.startPoint = CGPoint(x: 0.5, y: 0)
-        glassRim.endPoint = CGPoint(x: 0.5, y: 1)
-        glassRimRing.fillColor = UIColor.clear.cgColor
-        glassRimRing.strokeColor = UIColor.black.cgColor
-        glassRimRing.lineWidth = 0.9
-        glassRim.mask = glassRimRing
-        glassBlock.layer.addSublayer(glassRim)
-        addSubview(glassBlock)
-        nameChip.backgroundColor = UIColor(white: 0, alpha: 0.45)
-        nameChip.layer.cornerRadius = 8
-        nameLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        nameLabel.textColor = .white
-        nameChip.addSubview(nameLabel)
-        addSubview(nameChip)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func rebuildItemViews() {
-        itemViews.forEach { $0.removeFromSuperview() }
-        itemViews = items.map { _ in
-            let container = UIView()
-            // The dock icons' own shadow.
-            container.layer.shadowColor = UIColor.black.cgColor
-            container.layer.shadowOpacity = 0.3
-            container.layer.shadowRadius = 4
-            container.layer.shadowOffset = CGSize(width: 0, height: 3)
-            let imageView = UIImageView()
-            imageView.contentMode = .scaleAspectFill
-            imageView.clipsToBounds = true
-            imageView.backgroundColor = UIColor.gray.withAlphaComponent(0.3)
-            container.addSubview(imageView)
-            addSubview(container)
-            return container
-        }
-        // The lens lies OVER the icons, like a
-        // magnifier over what it magnifies (Ann
-        // 2026-11-30 — the under-icon pad of the
-        // second build was not the lens she meant).
-        // Only the name chip rides above it.
-        bringSubviewToFront(glassBlock)
-        bringSubviewToFront(nameChip)
-        lastNamedIndex = -1
-    }
-
-    /// The summon's progress, driven by the finger's
-    /// inward pull (Ann 2026-11-30: the reveal follows
-    /// the finger, no timed animation may fight it):
-    /// the ribbon fades and slides out of the edge as
-    /// the pull grows, and the glass lens pops from
-    /// 0.7 to full size across the same travel — the
-    /// spring pop Weizhu's lens does on appearance,
-    /// tied to the finger instead of a clock.
-    private(set) var revealProgress: CGFloat = 0
-
-    func setReveal(_ progress: CGFloat) {
-        revealProgress = progress
-        alpha = progress
-        let tuck: CGFloat = 30 * (1 - progress)
-        transform = CGAffineTransform(translationX: isOnRightSide ? tuck : -tuck, y: 0)
-        let pop = 0.7 + 0.3 * progress
-        glassBlock.transform = CGAffineTransform(scaleX: pop, y: pop)
-    }
-
-    func setIcon(_ icon: UIImage?, at index: Int) {
-        guard items.indices.contains(index) else { return }
-        items[index].icon = icon
-        layoutItems(position: position)
-    }
-
-    /// Lay out every stop for a scroll position. Scale,
-    /// fade and the arc's inward push are all smooth
-    /// functions of the distance from the centre, so a
-    /// drag reads as one continuous wave, never steps.
-    func layoutItems(position newPosition: Double) {
-        position = newPosition
-        // The stops sit close enough to overlap: the
-        // magnified centre covers its neighbours'
-        // edges, like a stack of cards (Ann 2026-11-30
-        // — she saw the spacing both ways and picked
-        // the stack). The finger's travel per stop is
-        // geared separately, in the manager; it is
-        // longer than this pitch on purpose.
-        let pitch = iconSize * 0.92
-        let maxIcon = iconSize * 1.35
-        // The column's resting centre, set so the
-        // centre stop's icon centre lands 88pt off
-        // the edge (this 76 plus the arc's 12pt push
-        // at the centre): a thumb that has pulled the
-        // ribbon out rests some 50pt in, and the
-        // selected icon must sit past it, inside the
-        // screen, not under it (Ann 2026-11-30 — the
-        // other half of her A+B fix; the first half
-        // is the centre's 30pt rise in the manager).
-        let restCenterX = isOnRightSide
-            ? bounds.width - 76
-            : 76
-        for (index, container) in itemViews.enumerated() {
-            let d = Double(index) - newPosition
-            let scale = 0.55 + 0.8 * exp(-(d * d) / 0.98)
-            // The fade reaches two stops out, faintly:
-            // sliding toward a far app is not blind —
-            // the next-next stop ghosts through, so
-            // the finger knows who is coming (Ann
-            // 2026-11-30).
-            let alpha = min(max(1.1 - 0.45 * abs(d), 0), 1)
-            let inward = 12 * exp(-(d * d) / 1.62)
-            let size = iconSize * CGFloat(scale)
-            container.bounds = CGRect(x: 0, y: 0, width: size, height: size)
-            container.center = CGPoint(
-                x: isOnRightSide ? restCenterX - CGFloat(inward) : restCenterX + CGFloat(inward),
-                y: centerY + CGFloat(d) * pitch)
-            container.alpha = CGFloat(alpha)
-            container.isHidden = alpha <= 0.01
-            // Overlapping stops stack by closeness:
-            // the nearer the centre, the higher the
-            // card.
-            container.layer.zPosition = -CGFloat(abs(d))
-            if let imageView = container.subviews.first as? UIImageView {
-                imageView.frame = container.bounds
-                imageView.layer.cornerRadius = size * 0.2667
-                imageView.image = items[index].icon
-            }
-        }
-        // The lens pads the centre stop: the biggest
-        // icon plus a margin all round, at the arc's
-        // deepest point. Its corner is the icon's own
-        // (0.2667 of size, the ratio every icon here
-        // is cut with): the lens is the selected
-        // icon's outline, scaled up (Ann 2026-11-30 —
-        // Weizhu's rounder lens corner was borrowed
-        // from a rectangular panel and never matched
-        // an icon). The rim ring is re-cut only when
-        // the size changes.
-        let blockSize = maxIcon + 16
-        glassBlock.bounds = CGRect(x: 0, y: 0, width: blockSize, height: blockSize)
-        glassBlock.center = CGPoint(
-            x: isOnRightSide ? restCenterX - 12 : restCenterX + 12,
-            y: centerY)
-        let radius = blockSize * 0.2667
-        glassBlock.layer.cornerRadius = radius
-        glassBlock.layer.cornerCurve = .continuous
-        if glassBlockSize != blockSize {
-            glassBlockSize = blockSize
-            glassRim.frame = glassBlock.bounds
-            glassRimRing.frame = glassBlock.bounds
-            glassRimRing.path = UIBezierPath(
-                roundedRect: glassBlock.bounds.insetBy(dx: 0.45, dy: 0.45),
-                cornerRadius: max(radius - 0.45, 0)).cgPath
-        }
-        // The name follows the nearest stop, changing
-        // only when the highlight steps.
-        let nearest = Int(newPosition.rounded())
-        if nearest != lastNamedIndex, items.indices.contains(nearest) {
-            lastNamedIndex = nearest
-            nameLabel.text = items[nearest].name
-            nameLabel.sizeToFit()
-            let chipWidth = nameLabel.bounds.width + 16
-            let chipHeight: CGFloat = 26
-            nameChip.bounds = CGRect(x: 0, y: 0, width: chipWidth, height: chipHeight)
-            nameChip.center = CGPoint(
-                x: isOnRightSide
-                    ? glassBlock.frame.minX - 10 - chipWidth / 2
-                    : glassBlock.frame.maxX + 10 + chipWidth / 2,
-                y: centerY)
-            nameLabel.center = CGPoint(x: chipWidth / 2, y: chipHeight / 2)
         }
     }
 }

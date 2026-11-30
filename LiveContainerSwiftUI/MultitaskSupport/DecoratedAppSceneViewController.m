@@ -555,9 +555,10 @@ static const CGFloat LCResizeHandleSize = 44;
         // not claim touches in this window stack (proven twice on
         // device 2026-11-22 — the clear scrim and the hidden corner
         // wedges both went dead; the earlier 0.12 red test tint
-        // worked). Black 0.10 reads as a gentle dim of the app
-        // while the dock is expanded, nothing more.
-        scrim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.10];
+        // worked). Black 0.20 while the dock is expanded —
+        // raised from 0.10 to match the quick switch's dim
+        // (Ann 2026-11-30: both summon paths dim the same).
+        scrim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.20];
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapOutsideScrimTapped)];
         [scrim addGestureRecognizer:tap];
         // Insert above the scene view and its content container, below

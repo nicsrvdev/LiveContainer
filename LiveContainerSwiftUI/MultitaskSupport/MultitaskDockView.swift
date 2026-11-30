@@ -177,7 +177,7 @@ class AppInfoProvider {
     /// fired. Still pure host-side hit-testing: no cross-process
     /// machinery, no sendEvent hooks (both bisect-proven dead ends).
     /// Synced from updateDockFrame and hideDock; the per-window
-    /// scrim carries a faint black 0.10 tint (a clear view claims
+    /// scrim carries a black 0.20 tint (a clear view claims
     /// no touches in this stack). A matching full-screen backdrop
     /// inside the hosting view covers the non-window areas.
     internal var hostingController: UIHostingController<AnyView>?
@@ -1002,10 +1002,10 @@ class AppInfoProvider {
             } else {
                 let backdrop = UIView(frame: windowHostingView.bounds)
                 backdrop.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-                // Same 0.10 black as the per-window scrims — and
+                // Same 0.20 black as the per-window scrims — and
                 // the tint is load-bearing: clear views do not
                 // claim touches in this window stack.
-                backdrop.backgroundColor = UIColor(white: 0, alpha: 0.10)
+                backdrop.backgroundColor = UIColor(white: 0, alpha: 0.20)
                 backdrop.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapOutsideBackdropTapped)))
                 // Fade in with the dock's expansion instead of
                 // snapping on: an instant full-screen dim reads

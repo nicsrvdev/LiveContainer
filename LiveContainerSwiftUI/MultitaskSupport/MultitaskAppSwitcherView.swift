@@ -24,6 +24,34 @@ enum LCMultitaskSwitcherStyle {
     case ipad
 }
 
+/// A switcher card is a miniature of the app's
+/// screen, so its corners take the screen's own
+/// corner radius scaled by the same factor the
+/// card is scaled by (Ann 2026-11-30: the cards'
+/// corners must match the iPhone's and iPad's own
+/// switcher) — a big carousel card is deeply round,
+/// a small grid card only a little. The screen's
+/// radius is read off the display itself, with a
+/// proportional fallback for displays that do not
+/// report one.
+private enum LCSwitcherCardMetrics {
+    static let displayCornerRadius: CGFloat = {
+        for key in ["_displayCornerRadius", "displayCornerRadius"] {
+            if let value = UIScreen.main.value(forKey: key) as? NSNumber,
+               value.doubleValue > 0 {
+                return CGFloat(value.doubleValue)
+            }
+        }
+        return UIScreen.main.bounds.width * 0.128
+    }()
+
+    static func previewCornerRadius(previewWidth: CGFloat) -> CGFloat {
+        let screenWidth = UIScreen.main.bounds.width
+        guard screenWidth > 0, previewWidth > 0 else { return 20 }
+        return min(55, max(6, displayCornerRadius * previewWidth / screenWidth))
+    }
+}
+
 final class LCMultitaskSwitcherView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     struct Item {
         let uuid: String
@@ -509,7 +537,6 @@ private final class LCMultitaskSwitcherCard: UIView, UIGestureRecognizerDelegate
         previewView.image = item.snapshot
         previewView.contentMode = .scaleAspectFill
         previewView.clipsToBounds = true
-        previewView.layer.cornerRadius = 20
         previewView.layer.cornerCurve = .continuous
         previewView.backgroundColor = UIColor(white: 0.12, alpha: 1)
         previewView.isHidden = item.snapshot == nil
@@ -517,7 +544,6 @@ private final class LCMultitaskSwitcherCard: UIView, UIGestureRecognizerDelegate
 
         slateView.backgroundColor = UIColor(white: 0.16, alpha: 1)
         slateView.clipsToBounds = true
-        slateView.layer.cornerRadius = 20
         slateView.layer.cornerCurve = .continuous
         slateView.isHidden = item.snapshot != nil
         previewContainer.addSubview(slateView)
@@ -552,8 +578,12 @@ private final class LCMultitaskSwitcherCard: UIView, UIGestureRecognizerDelegate
         nameLabel.frame = CGRect(x: 32, y: 0, width: bounds.width - 32, height: headerHeight)
         previewContainer.frame = CGRect(x: 0, y: headerHeight,
                                         width: bounds.width, height: bounds.height - headerHeight)
+        let cornerRadius = LCSwitcherCardMetrics.previewCornerRadius(
+            previewWidth: previewContainer.bounds.width)
+        previewView.layer.cornerRadius = cornerRadius
+        slateView.layer.cornerRadius = cornerRadius
         previewContainer.layer.shadowPath = UIBezierPath(
-            roundedRect: previewContainer.bounds, cornerRadius: 20).cgPath
+            roundedRect: previewContainer.bounds, cornerRadius: cornerRadius).cgPath
         previewView.frame = previewContainer.bounds
         slateView.frame = previewContainer.bounds
         placeholderIconView.frame = CGRect(

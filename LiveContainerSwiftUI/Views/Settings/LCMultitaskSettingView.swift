@@ -20,6 +20,8 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCBreathingLightColor", store: LCUtils.appGroupUserDefault) var breathingLightColorRaw: String = LCBreathingLightColor.standard.rawValue
     @AppStorage("LCSideSwipeQuickSwitch", store: LCUtils.appGroupUserDefault) var sideSwipeQuickSwitch = false
+    @AppStorage("LCQuickSwitchBlur", store: LCUtils.appGroupUserDefault) var quickSwitchBlur = false
+    @AppStorage("LCQuickSwitchBlurTransparency", store: LCUtils.appGroupUserDefault) var quickSwitchBlurTransparency: Double = 0.3
     @State private var showBreathingColorPicker = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
     
@@ -128,6 +130,33 @@ struct LCMultitaskSettingView: View {
                 // same key and feeds the handle.
                 Toggle(isOn: $sideSwipeQuickSwitch) {
                     Text("lc.settings.sideSwipeQuickSwitch".loc)
+                }
+                // Frosted glass for the quick switch's
+                // stage (Ann 2026-11-30): the blur returns
+                // as her own switch, off by default; its
+                // transparency slider exists only while
+                // the switch is on (her words: off, it
+                // hides). The manager reads both keys
+                // live when a pull builds its veil.
+                Toggle(isOn: $quickSwitchBlur) {
+                    Text("lc.settings.quickSwitchBlur".loc)
+                }
+                if quickSwitchBlur {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            Text("lc.settings.quickSwitchBlurTransparency".loc)
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text("\(Int(quickSwitchBlurTransparency * 100))%")
+                                .foregroundColor(.secondary)
+                                .font(.caption)
+                        }
+                        Slider(value: $quickSwitchBlurTransparency, in: 0...0.9, step: 0.05) {
+                            Text("lc.settings.quickSwitchBlurTransparency".loc)
+                        }
+                        .tint(.accentColor)
+                    }
+                    .padding(.vertical, 4)
                 }
             }
 

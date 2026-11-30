@@ -527,6 +527,24 @@ class AppInfoProvider {
     /// forms, the switcher itself) is on stage
     /// following the finger, not yet open.
     private var switcherPullPeeking = false
+    /// A dock-form pull is peeking: the dock expanded
+    /// on the lean (its morph runs with the pull), and
+    /// a retract must hide it again.
+    private var dockPullPeeking = false
+    /// A committed dock pull still has its finger
+    /// down: the drag's remainder is a scrub along the
+    /// dock's icons (Ann 2026-11-30), and the release
+    /// selects whatever it stops on.
+    private var dockScrubActive = false
+    private let dockScrubGenerator = UISelectionFeedbackGenerator()
+    /// The scrub's finger height, in the dock view's
+    /// own coordinates; the dock view turns it into a
+    /// candidate slot (see setDockScrubCandidate).
+    @Published var dockScrubFingerY: CGFloat?
+    /// The scrub's candidate slot (apps.count is the
+    /// Home tile): the dock view draws its glass block
+    /// on it, and the scrub's release selects it.
+    @Published var dockScrubCandidate: Int?
     /// The app in front when the switcher opened:
     /// tapping its card is a no-op, as switching to
     /// the front app from the dock is.
@@ -593,12 +611,17 @@ class AppInfoProvider {
         if !switcherPullPeeking {
             switcherPullPeeking = true
             if handleExpandMode == 0 {
-                // The dock form has no peek of its own:
-                // the backdrop alone answers the pull,
-                // and the commit swaps it for the dock's
-                // own scrim as the dock expands.
+                // The dock answers the pull itself (Ann
+                // 2026-11-30): it expands on the lean,
+                // its morph spring running with the pull
+                // over the scrubbing backdrop, and a
+                // retract hides it again. The commit
+                // swaps the backdrop for the dock's own
+                // scrim, as before.
                 guard let handle = hiddenHandle, let parent = handle.superview else { return }
                 buildSwitcherBackdropIfNeeded(in: parent)
+                dockPullPeeking = true
+                expandDockFromHidden()
             } else {
                 presentAppSwitcher(peeking: true)
             }
@@ -621,6 +644,7 @@ class AppInfoProvider {
         if handleExpandMode == 0 {
             removeSwitcherBackdrop(animated: true)
             expandDockFromHidden()
+            beginDockScrub()
         } else if appSwitcherView != nil {
             finishOpeningAppSwitcher()
         }
@@ -629,9 +653,104 @@ class AppInfoProvider {
     private func retractSwitcherPull() {
         guard switcherPullPeeking else { return }
         switcherPullPeeking = false
+        if dockPullPeeking {
+            // The dock form peeked by expanding; a
+            // retract puts it away again.
+            dockPullPeeking = false
+            hideDockToSide()
+        }
         // Nothing was frozen yet — peeking never hides
         // a window — so the peek just fades back out.
         tearDownAppSwitcher()
+    }
+
+    // MARK: The dock's pull scrub
+
+    /// A committed dock pull hands its drag's
+    /// remainder to the scrub: the finger is still
+    /// down, and sliding it along the edge walks a
+    /// glass block over the dock's icons.
+    private func beginDockScrub() {
+        dockPullPeeking = false
+        dockScrubActive = true
+        dockScrubCandidate = nil
+        dockScrubGenerator.prepare()
+    }
+
+    /// The handle forwards the scrub drag's beats
+    /// (its finger height in the handle's superview —
+    /// the stage both the handle and the dock live
+    /// on). Moved: publish the height in the dock
+    /// view's own coordinates; the view works out the
+    /// candidate slot. Ended: the release selects the
+    /// candidate, exactly as a tap on that icon would.
+    private func handleDockScrub(phase: LCHandleScrubPhase, fingerY: CGFloat) {
+        guard dockScrubActive else { return }
+        switch phase {
+        case .moved:
+            guard let hostingView = hostingController?.view,
+                  let parent = hiddenHandle?.superview else { return }
+            let local = hostingView.convert(CGPoint(x: 0, y: fingerY), from: parent)
+            dockScrubFingerY = local.y
+        case .ended:
+            endDockScrub()
+        }
+    }
+
+    /// The dock view reports the candidate its layout
+    /// makes of the finger height; a change to a real
+    /// slot ticks the crown (the selection haptic).
+    func setDockScrubCandidate(_ candidate: Int?) {
+        guard candidate != dockScrubCandidate else { return }
+        dockScrubCandidate = candidate
+        if candidate != nil {
+            dockScrubGenerator.selectionChanged()
+        }
+    }
+
+    private func endDockScrub() {
+        dockScrubActive = false
+        dockScrubFingerY = nil
+        let candidate = dockScrubCandidate
+        dockScrubCandidate = nil
+        guard let candidate else { return }
+        if candidate >= apps.count {
+            // The Home tile, with its tap's behaviour.
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            minimizeAllWindows()
+            if !isCollapsed {
+                toggleDockCollapse()
+            }
+            return
+        }
+        let app = apps[candidate]
+        // The front app's icon is a no-op tap, so a
+        // scrub released on it selects nothing and the
+        // dock simply stays open.
+        guard app.appUUID != frontAppUUID else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        let brought = bringMultitaskViewToFront(
+            uuid: app.appUUID, from: dockScrubIconRect(candidate: candidate))
+        if brought && !isCollapsed {
+            toggleDockCollapse()
+        }
+    }
+
+    /// The candidate icon's frame in window
+    /// coordinates, for the switch's grow-out
+    /// animation: the same slot math the dock view
+    /// lays its stack out with (slots centred on the
+    /// frame, a pitch of icon + spacing).
+    private func dockScrubIconRect(candidate: Int) -> CGRect? {
+        guard let hostingView = hostingController?.view else { return nil }
+        let size = adaptiveIconSize
+        let total = apps.count + 1
+        let slot = (Double(candidate) - Double(total - 1) / 2) * Double(size + 8)
+        let local = CGRect(
+            x: (hostingView.bounds.width - size) / 2,
+            y: hostingView.bounds.height / 2 + CGFloat(slot) - size / 2,
+            width: size, height: size)
+        return hostingView.convert(local, to: nil)
     }
 
     /// Build the switcher (and its backdrop) over the
@@ -1008,6 +1127,9 @@ class AppInfoProvider {
             handle.onExpand = { [weak self] in self?.handleHandleTap() }
             handle.onPullOpen = { [weak self] phase, inward in
                 self?.handlePullOpen(phase: phase, inward: inward)
+            }
+            handle.onPullScrub = { [weak self] phase, fingerY in
+                self?.handleDockScrub(phase: phase, fingerY: fingerY)
             }
             handle.onMoveEnd = { [weak self] centerY, isOnRightSide in self?.moveHiddenDock(centerY: centerY, isOnRightSide: isOnRightSide) }
             hiddenHandle = handle
@@ -1810,6 +1932,21 @@ public struct MultitaskDockSwiftView: View {
         return CGFloat(-slot) * (1 - morphProgress)
     }
 
+    /// The pull scrub's candidate slot for a finger
+    /// height in the dock's own coordinates: the
+    /// nearest slot, or none when the finger has slid
+    /// past either end of the stack by more than half
+    /// a pitch (a release there selects nothing).
+    private func scrubCandidate(forY y: CGFloat?, in size: CGSize) -> Int? {
+        guard let y else { return nil }
+        let total = dockManager.apps.count + 1
+        let pitch = Double(dockManager.adaptiveIconSize + 8)
+        let center = Double(total - 1) / 2
+        let slot = Double(y - size.height / 2) / pitch + center
+        guard slot >= -0.5, slot <= Double(total - 1) + 0.5 else { return nil }
+        return max(0, min(total - 1, Int(slot.rounded())))
+    }
+
     /// The uniform shift that moves the morph's gathering
     /// point from the frame's center to the handle's spot
     /// (Ann 2026-11-26): at progress 0 every element sits
@@ -1878,6 +2015,17 @@ public struct MultitaskDockSwiftView: View {
                         )
                         .offset(y: morphOffset(for: dockManager.apps.count, total: dockManager.apps.count + 1))
                 }
+                // The pull scrub's glass block (Ann
+                // 2026-11-30): while a committed pull's
+                // finger is still down and sliding, the
+                // block rides the candidate slot; the
+                // release is what selects it.
+                if let candidate = dockManager.dockScrubCandidate {
+                    DockScrubLensView(size: dockManager.adaptiveIconSize + 12)
+                        .offset(y: CGFloat((Double(candidate) - Double(dockManager.apps.count) / 2) * Double(dockManager.adaptiveIconSize + 8)))
+                        .allowsHitTesting(false)
+                        .animation(.spring(response: 0.25, dampingFraction: 0.82), value: dockManager.dockScrubCandidate)
+                }
                 // The stack must not size the dock while it is
                 // collapsed: the glass hugs the container, so a
                 // full-height stack in the tree stretched the
@@ -1901,6 +2049,9 @@ public struct MultitaskDockSwiftView: View {
                 withAnimation(morphSpring) {
                     morphProgress = collapsed ? 0 : 1
                 }
+            }
+            .onChange(of: dockManager.dockScrubFingerY) { y in
+                dockManager.setDockScrubCandidate(scrubCandidate(forY: y, in: g.size))
             }
             .onAppear {
                 morphProgress = dockManager.isCollapsed ? 0 : 1
@@ -2149,6 +2300,37 @@ private struct FrontAppMarkerView: View {
         }
         .animation(.easeInOut(duration: 1.85).repeatForever(autoreverses: true), value: breathing)
         .onAppear { breathing = true }
+    }
+}
+
+/// The pull scrub's glass block: a rounded tile of
+/// glass that rides the candidate slot while a
+/// committed pull's finger slides along the dock
+/// (Ann 2026-11-30). Purely a marker — it takes no
+/// touches, and the release is what selects.
+@available(iOS 16.0, *)
+private struct DockScrubLensView: View {
+    let size: CGFloat
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: size * 0.2667, style: .continuous)
+    }
+
+    var body: some View {
+        Color.clear
+            .frame(width: size, height: size)
+            .modifier { content in
+                if #available(iOS 26.0, *), SharedModel.isLiquidGlassEnabled {
+                    content.glassEffect(.regular, in: shape)
+                } else {
+                    content.background(
+                        shape
+                            .fill(Color.white.opacity(0.22))
+                            .overlay(shape.stroke(Color.white.opacity(0.35), lineWidth: 1))
+                    )
+                }
+            }
+            .shadow(color: .black.opacity(0.25), radius: 8, x: 0, y: 3)
     }
 }
 
@@ -2508,6 +2690,21 @@ enum LCHandlePullPhase {
     case cancelled
 }
 
+/// The beats of a scrub along the just-opened form,
+/// fed from the same pan once a pull has committed
+/// (Ann 2026-11-30, the dock form): the finger is
+/// still down and sliding, and the drag's remainder
+/// belongs to the form it opened. The beats carry
+/// the finger's height in the handle's superview.
+enum LCHandleScrubPhase {
+    /// The finger moved: a new height to make a
+    /// candidate of.
+    case moved
+    /// The finger lifted: select the candidate it
+    /// stopped on.
+    case ended
+}
+
 private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate {
     /// The handle's width is a fixed share of the dock's width
     /// (Ann 2026-11-25): resize the dock and the handle follows
@@ -2531,6 +2728,12 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     /// the drag's inward travel in points, for the
     /// manager to measure progress with.
     var onPullOpen: ((LCHandlePullPhase, CGFloat) -> Void)?
+    /// The scrub session after a committed pull: the
+    /// pan's remainder, carrying the finger's height
+    /// in the handle's superview for the manager to
+    /// make candidates of. The form that opened
+    /// decides whether it wants them.
+    var onPullScrub: ((LCHandleScrubPhase, CGFloat) -> Void)?
     /// The handle was dropped and snapped: it rests at this
     /// center Y, on this side of the screen.
     var onMoveEnd: ((CGFloat, Bool) -> Void)?
@@ -3030,6 +3233,11 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
                     }
                 }
             }
+            if dragMode == 4 {
+                // The pull already opened its form; the
+                // rest of this drag is a scrub along it.
+                onPullScrub?(.moved, gesture.location(in: superview).y)
+            }
             if dragMode == 2, let superview {
                 let move = CGPoint(x: translation.x - dragBase.x, y: translation.y - dragBase.y)
                 let margin = dragVerticalMargin
@@ -3050,6 +3258,10 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
                 // Released short of the full travel: the
                 // peek retracts, nothing opens.
                 onPullOpen?(.cancelled, inward)
+            } else if dragMode == 4 {
+                // The scrub's release: select whatever
+                // the finger stopped on.
+                onPullScrub?(.ended, gesture.location(in: superview).y)
             } else if dragMode == 2 {
                 snapToNearestEdge(gesture)
             } else if pullPeekSent {

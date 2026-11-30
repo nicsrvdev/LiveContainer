@@ -2067,17 +2067,6 @@ public struct MultitaskDockSwiftView: View {
                     )
                     .offset(y: morphOffset(for: dockManager.apps.count, total: dockManager.apps.count + 1))
             }
-            // The pull scrub's glass block (Ann
-            // 2026-11-30): while a committed pull's
-            // finger is still down and sliding, the
-            // block rides the candidate slot; the
-            // release is what selects it.
-            if let candidate = dockManager.dockScrubCandidate {
-                DockScrubLensView(size: dockManager.adaptiveIconSize + 12)
-                    .offset(y: scrubLensOffset(for: candidate))
-                    .allowsHitTesting(false)
-                    .animation(.spring(response: 0.25, dampingFraction: 0.82), value: dockManager.dockScrubCandidate)
-            }
             // The stack must not size the dock while it is
             // collapsed: the glass hugs the container, so a
             // full-height stack in the tree stretched the
@@ -2096,6 +2085,18 @@ public struct MultitaskDockSwiftView: View {
             .opacity(Double(min(1, morphProgress * 5)))
             .allowsHitTesting(!dockManager.isCollapsed)
             .offset(convergenceShift(in: size))
+
+            // The pull scrub's glass block (Ann
+            // 2026-11-30): while a committed pull's
+            // finger is still down and sliding, the
+            // block rides the candidate slot; the
+            // release is what selects it.
+            if let candidate = dockManager.dockScrubCandidate {
+                DockScrubLensView(size: dockManager.adaptiveIconSize + 12)
+                    .offset(y: scrubLensOffset(for: candidate))
+                    .allowsHitTesting(false)
+                    .animation(.spring(response: 0.25, dampingFraction: 0.82), value: dockManager.dockScrubCandidate)
+            }
         }
     }
 

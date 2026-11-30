@@ -2020,6 +2020,85 @@ public struct MultitaskDockSwiftView: View {
     }
 
     
+    /// The dock's stack — the icons, the Home tile
+    /// and the scrub's glass block — with the
+    /// modifiers that ride the morph. Its own
+    /// function: written inline in the body, the
+    /// whole expression outran the type checker
+    /// (its error named the stack's .frame line;
+    /// its advice was to break the expression up).
+    @ViewBuilder
+    private func dockStack(size: CGSize) -> some View {
+        ZStack {
+            VStack(spacing: 8) {
+                ForEach(Array(dockManager.apps.enumerated()), id: \.element.id) { pair in
+                    AppIconView(app: pair.element)
+                        .offset(y: morphOffset(for: pair.offset, total: dockManager.apps.count + 1))
+                }
+
+                // Home button (Ann 2026-11-23, replacing
+                // the cycle button — with every icon
+                // visible, blind flipping was dead weight):
+                // tap goes home (minimize every window and
+                // collapse the dock); long-press asks to
+                // close every app instead (with a
+                // confirmation, like Weizhu's close-all).
+                HomeButtonView()
+                    .onTapGesture {
+                        // A long-press already fired; the
+                        // release must not also go home.
+                        if homeLongPressTriggered {
+                            homeLongPressTriggered = false
+                            return
+                        }
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        dockManager.minimizeAllWindows()
+                        if !dockManager.isCollapsed {
+                            dockManager.toggleDockCollapse()
+                        }
+                    }
+                    .simultaneousGesture(
+                        LongPressGesture(minimumDuration: 0.5)
+                            .onEnded { _ in
+                                homeLongPressTriggered = true
+                                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                                showCloseAllConfirm = true
+                            }
+                    )
+                    .offset(y: morphOffset(for: dockManager.apps.count, total: dockManager.apps.count + 1))
+            }
+            // The pull scrub's glass block (Ann
+            // 2026-11-30): while a committed pull's
+            // finger is still down and sliding, the
+            // block rides the candidate slot; the
+            // release is what selects it.
+            if let candidate = dockManager.dockScrubCandidate {
+                DockScrubLensView(size: dockManager.adaptiveIconSize + 12)
+                    .offset(y: scrubLensOffset(for: candidate))
+                    .allowsHitTesting(false)
+                    .animation(.spring(response: 0.25, dampingFraction: 0.82), value: dockManager.dockScrubCandidate)
+            }
+            // The stack must not size the dock while it is
+            // collapsed: the glass hugs the container, so a
+            // full-height stack in the tree stretched the
+            // collapsed dock into a pill (Ann 2026-11-24,
+            // first jelly build). Its layout height rides
+            // the morph — zero while collapsed, full at the
+            // capsule — while the icons themselves overflow
+            // the small layout frame on their offsets and
+            // are revealed by the capsule clip as it grows.
+            .frame(height: stackFullHeight * morphProgress)
+            // The icons reach full opacity early in the
+            // morph (progress 0.2, while they are still near
+            // the collapsed spot and the growing glass clips
+            // their travel); the same function of progress
+            // runs in reverse on collapse.
+            .opacity(Double(min(1, morphProgress * 5)))
+            .allowsHitTesting(!dockManager.isCollapsed)
+            .offset(convergenceShift(in: size))
+        }
+    }
+
     public var body: some View {
         GeometryReader { g in
             // One stack, always in the tree (Ann 2026-11-24):
@@ -2028,74 +2107,7 @@ public struct MultitaskDockSwiftView: View {
             // spring (see morphProgress / morphOffset) — no
             // content swap, no per-element transitions, no
             // stagger delays left.
-            ZStack {
-                VStack(spacing: 8) {
-                    ForEach(Array(dockManager.apps.enumerated()), id: \.element.id) { pair in
-                        AppIconView(app: pair.element)
-                            .offset(y: morphOffset(for: pair.offset, total: dockManager.apps.count + 1))
-                    }
-
-                    // Home button (Ann 2026-11-23, replacing
-                    // the cycle button — with every icon
-                    // visible, blind flipping was dead weight):
-                    // tap goes home (minimize every window and
-                    // collapse the dock); long-press asks to
-                    // close every app instead (with a
-                    // confirmation, like Weizhu's close-all).
-                    HomeButtonView()
-                        .onTapGesture {
-                            // A long-press already fired; the
-                            // release must not also go home.
-                            if homeLongPressTriggered {
-                                homeLongPressTriggered = false
-                                return
-                            }
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            dockManager.minimizeAllWindows()
-                            if !dockManager.isCollapsed {
-                                dockManager.toggleDockCollapse()
-                            }
-                        }
-                        .simultaneousGesture(
-                            LongPressGesture(minimumDuration: 0.5)
-                                .onEnded { _ in
-                                    homeLongPressTriggered = true
-                                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                                    showCloseAllConfirm = true
-                                }
-                        )
-                        .offset(y: morphOffset(for: dockManager.apps.count, total: dockManager.apps.count + 1))
-                }
-                // The pull scrub's glass block (Ann
-                // 2026-11-30): while a committed pull's
-                // finger is still down and sliding, the
-                // block rides the candidate slot; the
-                // release is what selects it.
-                if let candidate = dockManager.dockScrubCandidate {
-                    DockScrubLensView(size: dockManager.adaptiveIconSize + 12)
-                        .offset(y: scrubLensOffset(for: candidate))
-                        .allowsHitTesting(false)
-                        .animation(.spring(response: 0.25, dampingFraction: 0.82), value: dockManager.dockScrubCandidate)
-                }
-                // The stack must not size the dock while it is
-                // collapsed: the glass hugs the container, so a
-                // full-height stack in the tree stretched the
-                // collapsed dock into a pill (Ann 2026-11-24,
-                // first jelly build). Its layout height rides
-                // the morph — zero while collapsed, full at the
-                // capsule — while the icons themselves overflow
-                // the small layout frame on their offsets and
-                // are revealed by the capsule clip as it grows.
-                .frame(height: stackFullHeight * morphProgress)
-                // The icons reach full opacity early in the
-                // morph (progress 0.2, while they are still near
-                // the collapsed spot and the growing glass clips
-                // their travel); the same function of progress
-                // runs in reverse on collapse.
-                .opacity(Double(min(1, morphProgress * 5)))
-                .allowsHitTesting(!dockManager.isCollapsed)
-                .offset(convergenceShift(in: g.size))
-            }
+            dockStack(size: g.size)
             .onChange(of: dockManager.isCollapsed) { collapsed in
                 withAnimation(morphSpring) {
                     morphProgress = collapsed ? 0 : 1

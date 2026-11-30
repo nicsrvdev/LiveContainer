@@ -127,7 +127,7 @@ static NSString* SSCombinedVersionPlainString(void)
     size_t size = 32;
     char iosBuild[32];
     sysctlbyname("kern.osversion", iosBuild, &size, NULL, 0);
-    return [NSString stringWithFormat:@"LC %@, SS %@\niOS %@ (%s)", LCVersion, SSVersion, osVersion, iosBuild];
+    return [NSString stringWithFormat:@"LC %@\nSS %@\niOS %@ (%s)", LCVersion, SSVersion, osVersion, iosBuild];
 }
 
 /// The combined version string in the settings
@@ -136,29 +136,30 @@ static NSString* SSCombinedVersionPlainString(void)
 /// in a passthrough window pinned above the tab
 /// bar; she ordered the window out and the versions
 /// merged into the one label at the bottom of the
-/// settings page instead.
+/// settings page instead — one line per app, plus
+/// the iOS line, all centred. The colours follow
+/// the light/dark mode: the first cut used fixed
+/// white (inherited from the purple-page design),
+/// which vanished on the de-purpled light
+/// background — the text was there, just invisible.
 static NSAttributedString* SSCombinedVersionString(void)
 {
-    NSString* plain = SSCombinedVersionPlainString();
-    NSRange split = [plain rangeOfString:@"\n"];
+    NSArray<NSString*>* lines = [SSCombinedVersionPlainString() componentsSeparatedByString:@"\n"];
     NSMutableParagraphStyle* paragraphStyle = [NSMutableParagraphStyle new];
     paragraphStyle.alignment = NSTextAlignmentCenter;
     paragraphStyle.lineSpacing = 4;
     NSMutableAttributedString* fullString = [NSMutableAttributedString new];
-    [fullString appendAttributedString:[[NSAttributedString alloc] initWithString:
-        [plain substringToIndex:split.location]
-        attributes:@{
-            NSFontAttributeName: [UIFont systemFontOfSize:14],
-            NSForegroundColorAttributeName: [UIColor.whiteColor colorWithAlphaComponent:0.7],
-            NSParagraphStyleAttributeName: paragraphStyle
-        }]];
-    [fullString appendAttributedString:[[NSAttributedString alloc] initWithString:
-        [plain substringFromIndex:split.location]
-        attributes:@{
-            NSFontAttributeName: [UIFont systemFontOfSize:12],
-            NSForegroundColorAttributeName: [UIColor.whiteColor colorWithAlphaComponent:0.5],
-            NSParagraphStyleAttributeName: paragraphStyle
-        }]];
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        NSString* piece = i == 0 ? lines[i] : [@"\n" stringByAppendingString:lines[i]];
+        BOOL isOSLine = i + 1 == lines.count;
+        [fullString appendAttributedString:[[NSAttributedString alloc] initWithString:piece
+            attributes:@{
+                NSFontAttributeName: [UIFont systemFontOfSize:isOSLine ? 12 : 14],
+                NSForegroundColorAttributeName: isOSLine ? UIColor.secondaryLabelColor
+                    : [UIColor.labelColor colorWithAlphaComponent:0.85],
+                NSParagraphStyleAttributeName: paragraphStyle
+            }]];
+    }
     return fullString;
 }
 
@@ -193,7 +194,7 @@ void SideStoreSettingsViewController_hook_copyVersionLabelTapped(id self, SEL cm
         initWithString:@"Copied! "
         attributes:@{
             NSFontAttributeName: [UIFont systemFontOfSize:14],
-            NSForegroundColorAttributeName: [UIColor.whiteColor colorWithAlphaComponent:0.7],
+            NSForegroundColorAttributeName: [UIColor.labelColor colorWithAlphaComponent:0.85],
             NSParagraphStyleAttributeName: paragraphStyle
         }];
     [attributed appendAttributedString:[[NSAttributedString alloc]

@@ -30108,19 +30108,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dock"
+            "value" : "Floating Dock"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "展开坞"
+            "value" : "悬浮坞"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "展開塢"
+            "value" : "懸浮塢"
           }
         }
       }
@@ -30131,19 +30131,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPad"
+            "value" : "Cards"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPad"
+            "value" : "卡片式"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "iPad"
+            "value" : "卡片式"
           }
         }
       }

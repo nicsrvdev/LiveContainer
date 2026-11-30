@@ -174,27 +174,21 @@ struct LCTabView: View {
     }
 
     /// The standalone build carries no SideStore, so
-    /// any notification still scheduled under this
+    /// any notification still SCHEDULED under this
     /// app's name is a leftover from a combined build
     /// the user overwrote (Ann 2026-11-30: the bundled
-    /// SideStore's expiry reminders kept arriving,
-    /// lock screen and notification center alike,
-    /// after she switched to the standalone). LC
-    /// itself never schedules notifications, so
-    /// clearing them all here costs nothing; a
-    /// combined build (SideStore present) is left
-    /// untouched — over there, reminding is
-    /// SideStore's own job.
+    /// SideStore's expiry reminders kept arriving
+    /// after she switched to the standalone). Only
+    /// the pending requests are cancelled — the
+    /// "about to expire" reminders must never fire.
+    /// Delivered notifications are left exactly as
+    /// they are, at Ann's word: some of them may
+    /// matter to her. A combined build (SideStore
+    /// present) is untouched — over there, reminding
+    /// is SideStore's own job.
     func clearSideStoreLeftoverNotifications() {
         guard !UserDefaults.sideStoreExist() else { return }
-        let center = UNUserNotificationCenter.current()
-        center.removeAllDeliveredNotifications()
-        center.removeAllPendingNotificationRequests()
-        if #available(iOS 16.0, *) {
-            center.setBadgeCount(0)
-        } else {
-            UIApplication.shared.applicationIconBadgeNumber = 0
-        }
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
     }
 
     func closeDuplicatedWindow() {

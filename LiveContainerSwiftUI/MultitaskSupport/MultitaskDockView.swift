@@ -988,7 +988,7 @@ class AppInfoProvider {
         format.scale = scale
         format.opaque = true
         let image = UIGraphicsImageRenderer(size: view.bounds.size, format: format).image { _ in
-            view.drawViewHierarchy(in: view.bounds, afterScreenUpdates: false)
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
         }
         guard isUsableSwitcherSnapshot(image) else { return false }
         switcherSnapshots[app.appUUID] = image

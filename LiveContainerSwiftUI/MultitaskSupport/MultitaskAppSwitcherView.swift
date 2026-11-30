@@ -278,7 +278,7 @@ final class LCMultitaskSwitcherView: UIView, UIScrollViewDelegate, UIGestureReco
         onDismiss?()
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === backgroundTap {
             // Only the empty stage dismisses: a tap
             // that lands on a card is the card's.
@@ -415,7 +415,7 @@ private final class LCMultitaskSwitcherCard: UIView, UIGestureRecognizerDelegate
         onTap?()
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === closePan {
             // Upward only, and clearly more up than
             // sideways; the grid additionally demands a

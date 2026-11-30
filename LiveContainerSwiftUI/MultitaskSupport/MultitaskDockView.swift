@@ -527,10 +527,20 @@ class AppInfoProvider {
     /// forms, the switcher itself) is on stage
     /// following the finger, not yet open.
     private var switcherPullPeeking = false
-    /// A dock-form pull is peeking: the dock expanded
-    /// on the lean (its morph runs with the pull), and
-    /// a retract must hide it again.
+    /// A dock-form pull is peeking: the dock's surface
+    /// rides the finger (see dockPullProgress), and a
+    /// retract must hide it again.
     private var dockPullPeeking = false
+    /// A live dock pull's progress, published for the
+    /// dock view: while non-nil the pull owns the
+    /// dock's morph (the view rides this value exactly,
+    /// no spring); nil hands the morph back to the
+    /// isCollapsed spring. The manager's flags stay at
+    /// rest for the whole pull — the frame is driven
+    /// directly (see applyDockPullProgress) — so the
+    /// handle keeps its gesture, and the commit and
+    /// the retract land on the ordinary paths.
+    @Published var dockPullProgress: CGFloat?
     /// A committed dock pull still has its finger
     /// down: the drag's remainder is a scrub along the
     /// dock's icons (Ann 2026-11-30), and the release
@@ -612,24 +622,50 @@ class AppInfoProvider {
             switcherPullPeeking = true
             if handleExpandMode == 0 {
                 // The dock answers the pull itself (Ann
-                // 2026-11-30): it expands on the lean,
-                // its morph spring running with the pull
-                // over the scrubbing backdrop, and a
-                // retract hides it again. The commit
+                // 2026-11-30): its surface rides the
+                // finger over the scrubbing backdrop —
+                // the progress tail below drives it — and
+                // a retract hides it again. The commit
                 // swaps the backdrop for the dock's own
                 // scrim, as before.
                 guard let handle = hiddenHandle, let parent = handle.superview else { return }
                 buildSwitcherBackdropIfNeeded(in: parent)
                 dockPullPeeking = true
-                expandDockFromHidden()
             } else {
                 presentAppSwitcher(peeking: true)
             }
         }
         scrubSwitcherBackdrop(progress: progress)
+        if handleExpandMode == 0, dockPullPeeking {
+            applyDockPullProgress(progress)
+        }
         if handleExpandMode != 0 {
             appSwitcherView?.setReveal(progress)
         }
+    }
+
+    /// The dock surface's side of a live pull: the
+    /// frame between the parked collapsed frame and
+    /// the expanded frame at the pull's fraction,
+    /// centred on the dock's resting mid-height, set
+    /// directly — no spring, no frame pass (a frame
+    /// pass would sync the handle away mid-gesture).
+    /// The height endpoints are the same two the
+    /// frame pass picks between, so where the pull
+    /// lets go is exactly where its springs start.
+    private func applyDockPullProgress(_ progress: CGFloat) {
+        guard let hostingController, let keyWindow else { return }
+        let screenBounds = keyWindow.bounds
+        let width = dockWidth
+        let collapsedHeight = collapsedDockHeight(for: width)
+        let expandedHeight = expandedDockHeight(for: width, iconSize: calculateIconSize(for: width))
+        let height = collapsedHeight + (expandedHeight - collapsedHeight) * progress
+        let currentFrame = hostingController.view.frame
+        let isOnRightSide = (currentFrame.midX > screenBounds.width / 2) || currentFrame.isEmpty
+        let x = calculateTargetX(isDockHidden: false, isOnRightSide: isOnRightSide, dockWidth: width, screenWidth: screenBounds.width)
+        let y = calculateTargetY(for: currentFrame, dockHeight: height, screenHeight: screenBounds.height)
+        hostingController.view.frame = CGRect(x: x, y: y, width: width, height: height)
+        dockPullProgress = progress
     }
 
     private func commitSwitcherPull() {
@@ -643,7 +679,17 @@ class AppInfoProvider {
         switcherPullPeeking = false
         if handleExpandMode == 0 {
             removeSwitcherBackdrop(animated: true)
-            expandDockFromHidden()
+            // The pull rode the surface to fully open —
+            // progress 1 IS the expanded frame and the
+            // expanded morph — so settle the logical
+            // state in step and let the frame pass land
+            // on a dock already where it belongs; the
+            // morph's spring takes it from the ridden
+            // value.
+            isDockHidden = false
+            isCollapsed = false
+            updateDockFrame()
+            dockPullProgress = nil
             beginDockScrub()
         } else if appSwitcherView != nil {
             finishOpeningAppSwitcher(staggeredEntrance: false)
@@ -654,9 +700,13 @@ class AppInfoProvider {
         guard switcherPullPeeking else { return }
         switcherPullPeeking = false
         if dockPullPeeking {
-            // The dock form peeked by expanding; a
-            // retract puts it away again.
+            // The dock form peeked by riding the
+            // finger; a retract puts it away again —
+            // the morph springs home as the value is
+            // released, the frame on hideDockToSide's
+            // own spring, from the ridden frame.
             dockPullPeeking = false
+            dockPullProgress = nil
             hideDockToSide()
         }
         // Nothing was frozen yet — peeking never hides
@@ -2114,6 +2164,26 @@ public struct MultitaskDockSwiftView: View {
                     morphProgress = collapsed ? 0 : 1
                 }
             }
+            .onChange(of: dockManager.dockPullProgress) { progress in
+                if let progress = progress {
+                    // A live pull owns the morph: ride
+                    // the finger exactly, no spring.
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = true
+                    withTransaction(transaction) {
+                        morphProgress = progress
+                    }
+                } else {
+                    // The pull let go: settle wherever
+                    // the logical state says, on the
+                    // morph spring (the commit already
+                    // flipped it; the retract left it
+                    // collapsed).
+                    withAnimation(morphSpring) {
+                        morphProgress = dockManager.isCollapsed ? 0 : 1
+                    }
+                }
+            }
             .onChange(of: dockManager.dockScrubFingerY) { y in
                 dockManager.setDockScrubCandidate(scrubCandidate(forY: y, in: g.size))
             }
@@ -3254,6 +3324,11 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
                 // Before the lock, an inward lean is
                 // already answered (the pull's peek): the
                 // finger is never moving over a dead stage.
+                // One refinement of hers the same day: once
+                // the lean is on stage, the vertical bar is
+                // the decisive one a locked pull uses, not
+                // the quick one — a slow pull arcs, and the
+                // quick bar stole it before it could lock.
                 if inward > 0 {
                     pullPeekSent = true
                     onPullOpen?(.changed, inward)
@@ -3262,11 +3337,20 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
                     dragMode = 3
                     pullPeekSent = false
                     onPullOpen?(.began, inward)
-                } else if vertical >= 8, vertical > inward * 1.2 {
-                    if pullPeekSent {
-                        pullPeekSent = false
-                        onPullOpen?(.cancelled, inward)
-                    }
+                } else if pullPeekSent, inward >= 24 {
+                    // Halfway in with the stage answering,
+                    // the drag is a pull whatever its arc:
+                    // lock it, so the full travel can commit
+                    // (a locked pull converts back only
+                    // below this same depth — see mode 3).
+                    dragMode = 3
+                    pullPeekSent = false
+                    onPullOpen?(.began, inward)
+                } else if !pullPeekSent, vertical >= 8, vertical > inward * 1.2 {
+                    beginMoveDrag()
+                } else if pullPeekSent, vertical > 38, vertical > inward * 1.4 {
+                    pullPeekSent = false
+                    onPullOpen?(.cancelled, inward)
                     beginMoveDrag()
                 } else if inward <= -8, abs(translation.x) > vertical {
                     beginMoveDrag()

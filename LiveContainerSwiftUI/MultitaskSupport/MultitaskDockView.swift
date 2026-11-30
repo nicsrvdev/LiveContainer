@@ -536,9 +536,12 @@ class AppInfoProvider {
     private var switcherHiddenWindows: [(view: UIView, wasHidden: Bool)] = []
 
     /// Her handle-form choice from Settings: 0 the
-    /// expanded dock, 1 iPhone cards, 2 iPad grid.
+    /// expanded dock, 2 the card grid. (1 was the
+    /// iPhone-style cards, removed 2026-11-30; a
+    /// stored 1 lands on the grid.)
     private var handleExpandMode: Int {
-        LCUtils.appGroupUserDefault.integer(forKey: "LCHandleExpandMode")
+        let stored = LCUtils.appGroupUserDefault.integer(forKey: "LCHandleExpandMode")
+        return stored == 1 ? 2 : stored
     }
 
     /// Her frosted-glass switch for the switcher's
@@ -673,16 +676,13 @@ class AppInfoProvider {
         // section below); finishOpening asks every
         // app for a fresh photo of itself, which
         // lands on the cards as the files arrive.
-        let current = frontAppUUID ?? previousAppUUID
         let items: [LCMultitaskSwitcherView.Item] = apps.map { app in
             LCMultitaskSwitcherView.Item(
                 uuid: app.appUUID, name: app.appName,
                 icon: switcherIcon(for: app),
                 snapshot: switcherSnapshot(for: app))
         }
-        let switcher = LCMultitaskSwitcherView(
-            style: handleExpandMode == 2 ? .ipad : .iphone,
-            items: items, currentUUID: current)
+        let switcher = LCMultitaskSwitcherView(items: items)
         switcher.frame = parent.bounds
         switcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         switcher.onSelect = { [weak self] uuid, rect in

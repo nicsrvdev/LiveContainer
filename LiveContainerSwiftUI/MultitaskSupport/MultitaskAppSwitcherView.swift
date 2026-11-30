@@ -1,36 +1,33 @@
 import UIKit
 
 /// The handle's app switcher (Ann 2026-11-30): the
-/// card forms that replaced the slide-to-select
-/// ribbon — an iPhone-style carousel and an
-/// iPad-style grid. The cards are fed still
-/// snapshots the apps photograph of themselves
-/// (the host cannot draw a guest's scene surface;
-/// its attempts came out white), never live
-/// windows — live surfaces are what made Weizhu's
-/// card switcher stutter. The carousel stacks its
-/// cards overlapped the way the iPhone's own
-/// switcher does, piling them against the left
-/// edge as they scroll away. Inside, everything is
-/// taps and flicks: tap a card to switch to it,
-/// swipe a card up to close its app, tap or drag
-/// the empty stage — in the grid a drag anywhere
-/// moves the cards, and a tap on the empty stage
-/// goes Home (there is no Home card anymore; Ann
-/// asked for it gone). Pure presentation: every
-/// action is a closure out to the manager.
-enum LCMultitaskSwitcherStyle {
-    case iphone
-    case ipad
-}
+/// card grid that replaced the slide-to-select
+/// ribbon (an iPhone-style carousel shipped first
+/// and was ordered out the same day; the grid is
+/// the only card form now). The cards are fed
+/// still snapshots the apps photograph of
+/// themselves (the host cannot draw a guest's
+/// scene surface; its attempts came out white),
+/// never live windows — live surfaces are what
+/// made Weizhu's card switcher stutter. The grid
+/// fills the stage — two columns, three rows to a
+/// screen on the phone — and a grid short of a
+/// screenful centres itself instead of hugging
+/// the top. Inside, everything is taps and
+/// flicks: tap a card to switch to it, swipe a
+/// card up to close its app, drag anywhere to
+/// move the grid, and tap the empty stage to go
+/// Home (there is no Home card anymore; Ann asked
+/// for it gone). Pure presentation: every action
+/// is a closure out to the manager.
 
 /// A switcher card is a miniature of the app's
 /// screen, so its corners take the screen's own
 /// corner radius scaled by the same factor the
 /// card is scaled by (Ann 2026-11-30: the cards'
 /// corners must match the iPhone's and iPad's own
-/// switcher) — a big carousel card is deeply round,
-/// a small grid card only a little. The screen's
+/// switcher) — a big card is deeply round, a small
+/// one only a little. The screen's
 /// radius is read off the display itself, with a
 /// proportional fallback for displays that do not
 /// report one.
@@ -52,7 +49,7 @@ enum LCSwitcherCardMetrics {
     }
 }
 
-final class LCMultitaskSwitcherView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
+final class LCMultitaskSwitcherView: UIView, UIGestureRecognizerDelegate {
     struct Item {
         let uuid: String
         let name: String
@@ -66,53 +63,37 @@ final class LCMultitaskSwitcherView: UIView, UIScrollViewDelegate, UIGestureReco
     var onCloseApp: ((String) -> Void)?
     var onDismiss: (() -> Void)?
 
-    private let style: LCMultitaskSwitcherStyle
     private var items: [Item]
-    private let currentUUID: String?
     private let scrollView = UIScrollView()
     private var cards: [LCMultitaskSwitcherCard] = []
-    /// One plain wrapper per card (carousel only):
-    /// the pile-up translation lives on the wrapper,
-    /// so the card's own transform stays free for
-    /// its close swipe.
-    private var wrappers: [UIView] = []
-    private var cardFrames: [CGRect] = []
     private var didBuildCards = false
-    private var didScrollToCurrent = false
     private var backgroundTap: UITapGestureRecognizer!
-    /// The grid's drag (iPad style only): one pan on
-    /// the whole stage drives the scroll view's
-    /// offset, so a drag that starts on empty stage
-    /// moves the cards exactly like a drag that
-    /// starts on a card (Ann 2026-11-30: off-card
-    /// drags used to leave the cards standing still).
+    /// The grid's drag: one pan on the whole stage
+    /// drives the scroll view's offset, so a drag
+    /// that starts on empty stage moves the cards
+    /// exactly like a drag that starts on a card
+    /// (Ann 2026-11-30: off-card drags used to leave
+    /// the cards standing still).
     private var stagePan: UIPanGestureRecognizer?
     private var stagePanStartOffset: CGFloat = 0
     private var stageSettleAnimator: UIViewPropertyAnimator?
 
-    init(style: LCMultitaskSwitcherStyle, items: [Item], currentUUID: String?) {
-        self.style = style
+    init(items: [Item]) {
         self.items = items
-        self.currentUUID = currentUUID
         super.init(frame: .zero)
-        scrollView.delegate = self
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
         scrollView.delaysContentTouches = false
-        if style == .iphone {
-            scrollView.decelerationRate = .normal
-        } else {
-            // The grid is driven by the stage pan
-            // below, not by the scroll view's own
-            // gesture: one driver for the whole stage.
-            scrollView.isScrollEnabled = false
-            scrollView.bounces = false
-            let pan = UIPanGestureRecognizer(
-                target: self, action: #selector(handleStagePan(_:)))
-            pan.delegate = self
-            addGestureRecognizer(pan)
-            stagePan = pan
-        }
+        // The grid is driven by the stage pan below,
+        // not by the scroll view's own gesture: one
+        // driver for the whole stage.
+        scrollView.isScrollEnabled = false
+        scrollView.bounces = false
+        let pan = UIPanGestureRecognizer(
+            target: self, action: #selector(handleStagePan(_:)))
+        pan.delegate = self
+        addGestureRecognizer(pan)
+        stagePan = pan
         addSubview(scrollView)
         backgroundTap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped))
         backgroundTap.delegate = self
@@ -157,12 +138,8 @@ final class LCMultitaskSwitcherView: UIView, UIScrollViewDelegate, UIGestureReco
     /// photo filed earlier.
     func setSnapshot(_ snapshot: UIImage, for uuid: String) {
         guard let index = items.firstIndex(where: { $0.uuid == uuid }) else { return }
-        let oldAspect = previewAspect(of: items[index])
         items[index].snapshot = snapshot
         cards.first(where: { $0.uuid == uuid })?.setSnapshot(snapshot)
-        if abs(previewAspect(of: items[index]) - oldAspect) > 0.01 {
-            layoutCards(animated: true)
-        }
     }
 
     // MARK: Layout
@@ -183,8 +160,8 @@ final class LCMultitaskSwitcherView: UIView, UIScrollViewDelegate, UIGestureReco
         for item in items {
             let card = LCMultitaskSwitcherCard(
                 item: item,
-                headerHeight: style == .iphone ? 34 : 30,
-                requiresFastCloseFlick: style == .ipad)
+                headerHeight: 30,
+                requiresFastCloseFlick: true)
             card.onTap = { [weak self, weak card] in
                 guard let self, let card else { return }
                 self.onSelect?(card.uuid, self.previewRect(of: card))
@@ -194,25 +171,12 @@ final class LCMultitaskSwitcherView: UIView, UIScrollViewDelegate, UIGestureReco
                 self.removeCard(card)
                 self.onCloseApp?(card.uuid)
             }
-            if style == .iphone {
-                card.onClosePanBegan = { [weak self] in
-                    self?.scrollView.isScrollEnabled = false
-                }
-                card.onClosePanEnded = { [weak self] in
-                    self?.scrollView.isScrollEnabled = true
-                }
-                let wrapper = UIView()
-                wrapper.addSubview(card)
-                scrollView.addSubview(wrapper)
-                wrappers.append(wrapper)
-            } else {
-                // A committed close flick outranks the
-                // stage drag; a slow drag fails the
-                // flick's test at once and the stage
-                // takes the scroll.
-                stagePan?.require(toFail: card.closePanRecognizer)
-                scrollView.addSubview(card)
-            }
+            // A committed close flick outranks the
+            // stage drag; a slow drag fails the
+            // flick's test at once and the stage
+            // takes the scroll.
+            stagePan?.require(toFail: card.closePanRecognizer)
+            scrollView.addSubview(card)
             cards.append(card)
         }
     }
@@ -221,10 +185,6 @@ final class LCMultitaskSwitcherView: UIView, UIScrollViewDelegate, UIGestureReco
         if let index = cards.firstIndex(where: { $0 === card }) {
             cards.remove(at: index)
             items.remove(at: index)
-            if style == .iphone {
-                wrappers[index].removeFromSuperview()
-                wrappers.remove(at: index)
-            }
         }
         card.removeFromSuperview()
         layoutCards(animated: true)
@@ -235,186 +195,68 @@ final class LCMultitaskSwitcherView: UIView, UIScrollViewDelegate, UIGestureReco
         return card.convert(card.previewRect, to: target)
     }
 
-    /// The aspect a card's preview wants: its photo's
-    /// own, or the stage's for placeholders (a
-    /// maximized window is stage-shaped).
-    private func previewAspect(of item: Item) -> CGFloat {
-        if let snapshot = item.snapshot, snapshot.size.height > 0 {
-            return snapshot.size.width / snapshot.size.height
-        }
-        return bounds.height > 0 ? bounds.width / bounds.height : 0.5
-    }
-
     private func layoutCards(animated: Bool) {
         guard bounds.width > 0 else { return }
-        let frames: [CGRect]
-        switch style {
-        case .iphone: frames = iphoneFrames()
-        case .ipad: frames = ipadFrames()
-        }
-        cardFrames = frames
+        let frames = gridFrames()
         let apply = {
             for (index, card) in self.cards.enumerated() {
-                let frame = frames[index]
-                if self.style == .iphone {
-                    self.wrappers[index].frame = frame
-                    card.frame = self.wrappers[index].bounds
-                } else {
-                    card.frame = frame
-                }
+                card.frame = frames[index]
             }
         }
         if animated {
-            UIView.animate(withDuration: 0.25, animations: apply) { _ in
-                self.applyPile()
-            }
+            UIView.animate(withDuration: 0.25, animations: apply)
         } else {
             apply()
         }
-        if style == .ipad {
-            // Content may have shrunk under the
-            // current offset (a card was closed):
-            // settle back into range.
-            let maxOffset = max(0, scrollView.contentSize.height - bounds.height)
-            if scrollView.contentOffset.y > maxOffset {
-                scrollView.contentOffset.y = maxOffset
-            }
-        }
-        if style == .iphone, !didScrollToCurrent,
-           let index = items.firstIndex(where: { $0.uuid == currentUUID }),
-           frames.indices.contains(index) {
-            didScrollToCurrent = true
-            let target = frames[index].midX - bounds.width / 2
-            scrollView.contentOffset.x = min(max(target, 0),
-                                             max(0, scrollView.contentSize.width - bounds.width))
-        }
-        applyPile()
-    }
-
-    /// The carousel's stack: cards are laid out
-    /// overlapped — each starts less than half a card
-    /// after the previous — and a card scrolled past
-    /// the left edge compresses into the pile there,
-    /// its visible sliver shrinking the deeper it
-    /// goes, the way the iPhone's own switcher piles
-    /// them. Pure transform work on the wrappers, so
-    /// a scroll frame costs nothing but compositing.
-    private func iphoneFrames() -> [CGRect] {
-        let cardWidth = min(bounds.width * 0.76, 420)
-        let pitch = cardWidth * 0.46
-        let headerHeight: CGFloat = 34
-        let maxPreviewHeight = bounds.height - safeAreaInsets.top - safeAreaInsets.bottom
-            - headerHeight - 56
-        let inset = (bounds.width - cardWidth) / 2
-        var frames: [CGRect] = []
-        for (index, item) in items.enumerated() {
-            let previewHeight = min(cardWidth / previewAspect(of: item), maxPreviewHeight)
-            let cardHeight = headerHeight + previewHeight
-            frames.append(CGRect(
-                x: inset + CGFloat(index) * pitch,
-                y: (bounds.height - cardHeight) / 2,
-                width: cardWidth, height: cardHeight))
-        }
-        let contentWidth = inset * 2 + cardWidth
-            + CGFloat(max(items.count - 1, 0)) * pitch
-        scrollView.contentSize = CGSize(width: contentWidth, height: bounds.height)
-        return frames
-    }
-
-    private func applyPile() {
-        guard style == .iphone else { return }
-        // Where the pile forms, and how deep it runs:
-        // a card that far past the edge keeps only a
-        // few points of sliver over the one behind it.
-        let pileStart: CGFloat = 10
-        let pileDepth: CGFloat = 48
-        let offset = scrollView.contentOffset.x
-        for (index, wrapper) in wrappers.enumerated() {
-            guard cardFrames.indices.contains(index) else { break }
-            let screenX = cardFrames[index].minX - offset
-            var dx: CGFloat = 0
-            if screenX < pileStart {
-                let past = pileStart - screenX
-                let compressed = pileStart - pileDepth * (1 - exp(-past / pileDepth))
-                dx = compressed - screenX
-            }
-            wrapper.transform = dx == 0
-                ? .identity
-                : CGAffineTransform(translationX: dx, y: 0)
+        // Content may have shrunk under the current
+        // offset (a card was closed): settle back
+        // into range.
+        let maxOffset = max(0, scrollView.contentSize.height - bounds.height)
+        if scrollView.contentOffset.y > maxOffset {
+            scrollView.contentOffset.y = maxOffset
         }
     }
 
-    private func ipadFrames() -> [CGRect] {
+    /// The grid: fixed columns (two on the phone,
+    /// four on a wide stage) and rows sized so a
+    /// full screenful — three rows in portrait, two
+    /// in landscape — exactly fills the stage
+    /// between the safe areas (Ann 2026-11-30: two
+    /// columns, three rows, filled top to bottom).
+    /// A grid short of a screenful keeps the same
+    /// card size and centres itself on the stage; a
+    /// longer one starts at the top and scrolls
+    /// under the stage drag. Every card is the same
+    /// size; a snapshot is cropped to fill its
+    /// preview, never the other way round.
+    private func gridFrames() -> [CGRect] {
         let margin: CGFloat = 20
         let gap: CGFloat = 18
-        let headerHeight: CGFloat = 30
-        let columns = bounds.width >= 700
-            ? (items.count <= 6 ? 3 : 4)
-            : (items.count <= 4 ? 2 : 3)
+        let columns = bounds.width >= 700 ? 4 : 2
+        let rowsPerScreen = bounds.height >= bounds.width ? 3 : 2
         let cardWidth = (bounds.width - margin * 2 - gap * CGFloat(columns - 1)) / CGFloat(columns)
-        // Row heights first (a row is as tall as its
-        // tallest card), so a short content can be
-        // centred on the stage.
-        var rowHeights: [CGFloat] = []
-        for (index, item) in items.enumerated() {
-            let previewHeight = min(cardWidth / previewAspect(of: item), cardWidth * 1.45)
-            let cardHeight = headerHeight + previewHeight
-            let row = index / columns
-            if row == rowHeights.count {
-                rowHeights.append(cardHeight)
-            } else {
-                rowHeights[row] = max(rowHeights[row], cardHeight)
-            }
-        }
-        let totalHeight = rowHeights.reduce(0, +) + gap * CGFloat(max(rowHeights.count - 1, 0))
-        var y = max(safeAreaInsets.top + 20, (bounds.height - totalHeight) / 2)
-        let startY = y
+        let topPad = safeAreaInsets.top + 20
+        let bottomPad = safeAreaInsets.bottom + 20
+        let available = bounds.height - topPad - bottomPad
+        let cardHeight = (available - gap * CGFloat(rowsPerScreen - 1)) / CGFloat(rowsPerScreen)
+        let rows = (items.count + columns - 1) / columns
+        let totalHeight = CGFloat(rows) * cardHeight + gap * CGFloat(max(rows - 1, 0))
+        let startY = rows <= rowsPerScreen
+            ? topPad + (available - totalHeight) / 2
+            : topPad
         var frames: [CGRect] = []
-        for (index, item) in items.enumerated() {
+        for index in items.indices {
             let row = index / columns
             let column = index % columns
-            let previewHeight = min(cardWidth / previewAspect(of: item), cardWidth * 1.45)
             frames.append(CGRect(
                 x: margin + CGFloat(column) * (cardWidth + gap),
-                y: y,
-                width: cardWidth, height: headerHeight + previewHeight))
-            if column == columns - 1 {
-                y += rowHeights[row] + gap
-            }
+                y: startY + CGFloat(row) * (cardHeight + gap),
+                width: cardWidth, height: cardHeight))
         }
-        // The content is as tall as the rows really
-        // are (a partial last row counts too — it
-        // used to fall out of the scrollable area).
         scrollView.contentSize = CGSize(
             width: bounds.width,
-            height: max(bounds.height, startY + totalHeight + 28))
+            height: max(bounds.height, startY + totalHeight + bottomPad))
         return frames
-    }
-
-    // MARK: Scrolling
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        applyPile()
-    }
-
-    /// The carousel snaps to the nearest card, the
-    /// way the iPhone's own switcher does.
-    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint,
-                                   targetContentOffset: UnsafeMutablePointer<CGPoint>) {
-        guard style == .iphone, !cards.isEmpty else { return }
-        let centerX = targetContentOffset.pointee.x + bounds.width / 2
-        var bestIndex = 0
-        var bestDistance = CGFloat.greatestFiniteMagnitude
-        for (index, frame) in cardFrames.enumerated() {
-            let distance = abs(frame.midX - centerX)
-            if distance < bestDistance {
-                bestDistance = distance
-                bestIndex = index
-            }
-        }
-        let target = cardFrames[bestIndex].midX - bounds.width / 2
-        targetContentOffset.pointee.x = min(max(target, 0),
-                                            max(0, scrollView.contentSize.width - bounds.width))
     }
 
     // MARK: The grid's stage drag
@@ -484,8 +326,6 @@ private final class LCMultitaskSwitcherCard: UIView, UIGestureRecognizerDelegate
     let uuid: String
     var onTap: (() -> Void)?
     var onCloseCommitted: (() -> Void)?
-    var onClosePanBegan: (() -> Void)?
-    var onClosePanEnded: (() -> Void)?
 
     private let headerHeight: CGFloat
     private let requiresFastCloseFlick: Bool
@@ -612,7 +452,7 @@ private final class LCMultitaskSwitcherCard: UIView, UIGestureRecognizerDelegate
         let translation = gesture.translation(in: self)
         switch gesture.state {
         case .began:
-            onClosePanBegan?()
+            break
         case .changed:
             let ty = min(translation.y, 0)
             transform = CGAffineTransform(translationX: 0, y: ty)
@@ -634,7 +474,6 @@ private final class LCMultitaskSwitcherCard: UIView, UIGestureRecognizerDelegate
                     self.transform = .identity
                     self.alpha = 1
                 }
-                onClosePanEnded?()
             }
         default:
             break

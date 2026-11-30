@@ -123,17 +123,16 @@ struct LCMultitaskSettingView: View {
                 }
                 .buttonStyle(.plain)
                 // The handle's form (Ann 2026-11-30): the
-                // handle opens one of three forms — the
-                // expanded dock itself, iPhone-style
-                // cards, iPad-style grid — by tap or by an
-                // inward pull (the pull only opens; it
-                // never selects). The manager reads the
-                // same key live, at each tap and pull.
+                // handle opens one of two forms — the
+                // expanded dock itself or the card grid —
+                // by tap or by an inward pull (the pull
+                // only opens; it never selects). The
+                // manager reads the same key live, at
+                // each tap and pull.
                 VStack(alignment: .leading, spacing: 8) {
                     Text("lc.settings.handleExpandMode".loc)
                     Picker(selection: $handleExpandMode) {
                         Text("lc.settings.handleExpandMode.dock".loc).tag(0)
-                        Text("lc.settings.handleExpandMode.iphone".loc).tag(1)
                         Text("lc.settings.handleExpandMode.ipad".loc).tag(2)
                     } label: {
                         EmptyView()
@@ -141,6 +140,12 @@ struct LCMultitaskSettingView: View {
                     .pickerStyle(.segmented)
                 }
                 .padding(.vertical, 4)
+                .onAppear {
+                    // A stored 1 was the iPhone-style
+                    // cards, removed: land on the grid so
+                    // the picker shows a real selection.
+                    if handleExpandMode == 1 { handleExpandMode = 2 }
+                }
                 // Frosted glass for the card switcher's
                 // backdrop (Ann 2026-11-30): the blur as
                 // her own switch, off by default; its

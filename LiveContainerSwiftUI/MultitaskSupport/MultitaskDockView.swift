@@ -1977,6 +1977,27 @@ public struct MultitaskDockSwiftView: View {
         return max(0, min(total - 1, Int(slot.rounded())))
     }
 
+    /// The scrub lens's offset for a candidate slot:
+    /// the slots centre on the stack, a pitch apart —
+    /// the same geometry as morphOffset. (A helper,
+    /// like the height below: spelled inline in the
+    /// body, these sums outran the type checker.)
+    private func scrubLensOffset(for candidate: Int) -> CGFloat {
+        let center = Double(dockManager.apps.count) / 2
+        let pitch = Double(dockManager.adaptiveIconSize + 8)
+        return CGFloat((Double(candidate) - center) * pitch)
+    }
+
+    /// The stack's layout height fully expanded: one
+    /// icon per app plus the Home tile, a gap between
+    /// each pair.
+    private var stackFullHeight: CGFloat {
+        let slots = CGFloat(dockManager.apps.count + 1)
+        let icons = slots * dockManager.adaptiveIconSize
+        let gaps = CGFloat(dockManager.apps.count) * 8
+        return icons + gaps
+    }
+
     /// The uniform shift that moves the morph's gathering
     /// point from the frame's center to the handle's spot
     /// (Ann 2026-11-26): at progress 0 every element sits
@@ -2052,7 +2073,7 @@ public struct MultitaskDockSwiftView: View {
                 // release is what selects it.
                 if let candidate = dockManager.dockScrubCandidate {
                     DockScrubLensView(size: dockManager.adaptiveIconSize + 12)
-                        .offset(y: CGFloat((Double(candidate) - Double(dockManager.apps.count) / 2) * Double(dockManager.adaptiveIconSize + 8)))
+                        .offset(y: scrubLensOffset(for: candidate))
                         .allowsHitTesting(false)
                         .animation(.spring(response: 0.25, dampingFraction: 0.82), value: dockManager.dockScrubCandidate)
                 }
@@ -2065,7 +2086,7 @@ public struct MultitaskDockSwiftView: View {
                 // capsule — while the icons themselves overflow
                 // the small layout frame on their offsets and
                 // are revealed by the capsule clip as it grows.
-                .frame(height: (CGFloat(dockManager.apps.count + 1) * dockManager.adaptiveIconSize + CGFloat(dockManager.apps.count) * 8) * morphProgress)
+                .frame(height: stackFullHeight * morphProgress)
                 // The icons reach full opacity early in the
                 // morph (progress 0.2, while they are still near
                 // the collapsed spot and the growing glass clips

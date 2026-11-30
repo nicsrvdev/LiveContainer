@@ -200,85 +200,109 @@ final class LCMultitaskSwitcherView: UIView, UIGestureRecognizerDelegate {
         // Content may have shrunk under the current
         // offset (a card was closed): settle back
         // into range.
-        let maxOffset = max(0, scrollView.contentSize.height - bounds.height)
-        if scrollView.contentOffset.y > maxOffset {
-            scrollView.contentOffset.y = maxOffset
+        let maxOffset = max(0, scrollView.contentSize.width - bounds.width)
+        if scrollView.contentOffset.x > maxOffset {
+            scrollView.contentOffset.x = maxOffset
         }
     }
 
-    /// The grid: fixed columns (two on the phone,
-    /// four on a wide stage) and rows sized so a
-    /// full screenful — three rows in portrait, two
-    /// in landscape — exactly fills the stage
-    /// between the safe areas (Ann 2026-11-30: two
-    /// columns, three rows, filled top to bottom).
-    /// A grid short of a screenful keeps the same
-    /// card size and centres itself on the stage; a
-    /// longer one starts at the top and scrolls
-    /// under the stage drag. Every card is the same
-    /// size; a snapshot is cropped to fill its
-    /// preview, never the other way round.
+    /// The grid: full-proportion cards in fixed
+    /// columns — two on the phone, four on a wide
+    /// stage (Ann 2026-11-30). A card's preview
+    /// carries the stage's own proportion, so a
+    /// full-screen snapshot lands whole instead of
+    /// cropped at both ends; the card is the preview
+    /// plus its header. Two rows make a screen: the
+    /// card takes the narrower of the width the
+    /// columns give it and the width at which two
+    /// full-proportion rows exactly fill the stage's
+    /// height, so a screenful is always whole cards
+    /// only — four on the phone — centred both ways,
+    /// never a card cut at an edge. Further screens
+    /// extend to the right on the same slots and the
+    /// stage drag pages through them; a lone short
+    /// screen centres its own rows instead.
     private func gridFrames() -> [CGRect] {
         let margin: CGFloat = 20
         let gap: CGFloat = 18
+        let headerHeight: CGFloat = 30
         let columns = bounds.width >= 700 ? 4 : 2
-        let rowsPerScreen = bounds.height >= bounds.width ? 3 : 2
-        let cardWidth = (bounds.width - margin * 2 - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let rowsPerScreen = 2
         let topPad = safeAreaInsets.top + 20
         let bottomPad = safeAreaInsets.bottom + 20
         let available = bounds.height - topPad - bottomPad
-        let cardHeight = (available - gap * CGFloat(rowsPerScreen - 1)) / CGFloat(rowsPerScreen)
-        let rows = (items.count + columns - 1) / columns
-        let totalHeight = CGFloat(rows) * cardHeight + gap * CGFloat(max(rows - 1, 0))
-        let startY = rows <= rowsPerScreen
-            ? topPad + (available - totalHeight) / 2
-            : topPad
+        let byColumns = (bounds.width - margin * 2 - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let rowHeight = (available - gap * CGFloat(rowsPerScreen - 1)) / CGFloat(rowsPerScreen)
+        let byHeight = (rowHeight - headerHeight) * bounds.width / bounds.height
+        let cardWidth = min(byColumns, byHeight)
+        let cardHeight = cardWidth * bounds.height / bounds.width + headerHeight
+        let perScreen = columns * rowsPerScreen
+        let pages = max(1, (items.count + perScreen - 1) / perScreen)
+        let blockRows = items.count <= perScreen
+            ? (items.count + columns - 1) / columns
+            : rowsPerScreen
+        let blockHeight = CGFloat(blockRows) * cardHeight + gap * CGFloat(max(blockRows - 1, 0))
+        let startY = topPad + (available - blockHeight) / 2
+        let blockWidth = CGFloat(columns) * cardWidth + gap * CGFloat(columns - 1)
+        let startX = (bounds.width - blockWidth) / 2
         var frames: [CGRect] = []
         for index in items.indices {
-            let row = index / columns
-            let column = index % columns
+            let page = index / perScreen
+            let slot = index % perScreen
+            let row = slot / columns
+            let column = slot % columns
             frames.append(CGRect(
-                x: margin + CGFloat(column) * (cardWidth + gap),
+                x: CGFloat(page) * bounds.width + startX + CGFloat(column) * (cardWidth + gap),
                 y: startY + CGFloat(row) * (cardHeight + gap),
                 width: cardWidth, height: cardHeight))
         }
         scrollView.contentSize = CGSize(
-            width: bounds.width,
-            height: max(bounds.height, startY + totalHeight + bottomPad))
+            width: CGFloat(pages) * bounds.width,
+            height: bounds.height)
         return frames
     }
 
     // MARK: The grid's stage drag
 
-    /// The whole grid follows any vertical drag,
+    /// The whole grid follows any horizontal drag,
     /// wherever on the stage it starts: past either
-    /// end the cards resist and spring back, and a
-    /// flick coasts to a stop inside the range.
+    /// end the cards resist, and a release settles on
+    /// a screen boundary — the projection picks the
+    /// page, one screen per throw at most, the way
+    /// the home screen pages. (A card's own upward
+    /// flick still closes it: the stage pan waits on
+    /// that flick's failure, and a vertical drag
+    /// simply moves nothing sideways.)
     @objc private func handleStagePan(_ gesture: UIPanGestureRecognizer) {
-        let maxOffset = max(0, scrollView.contentSize.height - bounds.height)
+        let maxOffset = max(0, scrollView.contentSize.width - bounds.width)
+        let lastPage = max(0, scrollView.contentSize.width / bounds.width - 1)
         switch gesture.state {
         case .began:
             stageSettleAnimator?.stopAnimation(true)
             stageSettleAnimator = nil
-            stagePanStartOffset = scrollView.contentOffset.y
+            stagePanStartOffset = scrollView.contentOffset.x
         case .changed:
-            let raw = stagePanStartOffset - gesture.translation(in: self).y
+            let raw = stagePanStartOffset - gesture.translation(in: self).x
             var offset = raw
             if raw < 0 {
                 offset = raw * 0.35
             } else if raw > maxOffset {
                 offset = maxOffset + (raw - maxOffset) * 0.35
             }
-            scrollView.contentOffset.y = offset
+            scrollView.contentOffset.x = offset
         case .ended, .cancelled:
-            let velocity = -gesture.velocity(in: self).y
-            let projected = scrollView.contentOffset.y + velocity * 0.22
-            let target = min(max(projected, 0), maxOffset)
-            let distance = abs(target - scrollView.contentOffset.y)
+            let velocity = -gesture.velocity(in: self).x
+            let projected = scrollView.contentOffset.x + velocity * 0.22
+            let startPage = (stagePanStartOffset / bounds.width).rounded()
+            var page = (projected / bounds.width).rounded()
+            page = min(max(page, startPage - 1), startPage + 1)
+            page = min(max(page, 0), lastPage)
+            let target = page * bounds.width
+            let distance = abs(target - scrollView.contentOffset.x)
             let animator = UIViewPropertyAnimator(
                 duration: min(0.5, max(0.18, Double(distance) / 1400)),
                 curve: .easeOut) {
-                self.scrollView.contentOffset.y = target
+                self.scrollView.contentOffset.x = target
             }
             stageSettleAnimator = animator
             animator.startAnimation()

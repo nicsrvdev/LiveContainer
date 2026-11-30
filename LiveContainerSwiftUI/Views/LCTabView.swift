@@ -174,21 +174,36 @@ struct LCTabView: View {
     }
 
     /// The standalone build carries no SideStore, so
-    /// any notification still SCHEDULED under this
-    /// app's name is a leftover from a combined build
-    /// the user overwrote (Ann 2026-11-30: the bundled
-    /// SideStore's expiry reminders kept arriving
-    /// after she switched to the standalone). Only
-    /// the pending requests are cancelled — the
-    /// "about to expire" reminders must never fire.
-    /// Delivered notifications are left exactly as
-    /// they are, at Ann's word: some of them may
-    /// matter to her. A combined build (SideStore
-    /// present) is untouched — over there, reminding
-    /// is SideStore's own job.
+    /// an expiration warning the bundled SideStore
+    /// scheduled under this app's name before the
+    /// user overwrote a combined build would still
+    /// fire on time (Ann 2026-11-30). Only that one
+    /// reminder is cancelled, named exactly: its
+    /// request identifier is the SideStore source's
+    /// own constant (AppManager
+    /// .expirationWarningNotificationID), and its
+    /// warning titles ("SideStore Expiring Soon" /
+    /// "…Extremely Soon") are the second net.
+    /// Everything else stays: delivered notifications
+    /// are never touched (Ann: some may matter to
+    /// her), and LC itself schedules no notifications
+    /// at all — there is no "LiveContainer expiring"
+    /// reminder that could be caught by this. A
+    /// combined build (SideStore present) is
+    /// untouched — over there, reminding is
+    /// SideStore's own job.
     func clearSideStoreLeftoverNotifications() {
         guard !UserDefaults.sideStoreExist() else { return }
-        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { requests in
+            let ids = requests.filter { request in
+                request.identifier == "sidestore-expiration-warning"
+                    || request.content.title.hasPrefix("SideStore Expiring")
+            }.map(\.identifier)
+            if !ids.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: ids)
+            }
+        }
     }
 
     func closeDuplicatedWindow() {

@@ -345,7 +345,16 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         Button {
                             LCUtils.openSideStore(delegate: self)
                         } label: {
-                            IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
+                            // SideStore's own Sources tab
+                            // glyph (Ann 2026-11-30): a
+                            // template silhouette, tinted
+                            // like the neighbouring toolbar
+                            // buttons, in place of the
+                            // SideStore app icon.
+                            Image("Sources")
+                                .renderingMode(.template)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
                                 .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
 
                         }

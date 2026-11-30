@@ -77,6 +77,11 @@ final class LCMultitaskSwitcherView: UIView, UIGestureRecognizerDelegate {
     private var stagePan: UIPanGestureRecognizer?
     private var stagePanStartOffset: CGFloat = 0
     private var stageSettleAnimator: UIViewPropertyAnimator?
+    /// One throw of the grid's drag, in points of
+    /// offset: a screen's worth of columns at the
+    /// grid's rhythm. gridFrames sets it; the settle
+    /// in handleStagePan steps by it.
+    private var gridStride: CGFloat = 0
 
     init(items: [Item]) {
         self.items = items
@@ -265,14 +270,22 @@ final class LCMultitaskSwitcherView: UIView, UIGestureRecognizerDelegate {
     /// card takes the narrower of the width the
     /// columns give it and the width at which two
     /// full-proportion rows exactly fill the stage's
-    /// height, so a screenful is always whole cards
-    /// only — four on the phone — centred both ways,
-    /// never a card cut at an edge. Further screens
-    /// extend to the right on the same slots and the
-    /// stage drag pages through them; a lone short
-    /// screen centres its own rows instead.
+    /// height.
+    ///
+    /// One gap rules every space (Ann 2026-11-30):
+    /// between cards, between rows, and — once the
+    /// cards run past one screen — at the ribbon's
+    /// left edge and across the seam between
+    /// screens, so the next column peeks in at the
+    /// right edge the way it does on iPad. Up and
+    /// down the block centres on the whole stage, so
+    /// the top and bottom margins come out equal;
+    /// the sizing above already leaves more room
+    /// than the safe areas need, and a clamp keeps
+    /// it that way on any stage. A screenful or
+    /// fewer centres sideways as one block instead,
+    /// both margins equal.
     private func gridFrames() -> [CGRect] {
-        let margin: CGFloat = 20
         let gap: CGFloat = 18
         let headerHeight: CGFloat = 30
         let columns = bounds.width >= 700 ? 4 : 2
@@ -280,34 +293,45 @@ final class LCMultitaskSwitcherView: UIView, UIGestureRecognizerDelegate {
         let topPad = safeAreaInsets.top + 20
         let bottomPad = safeAreaInsets.bottom + 20
         let available = bounds.height - topPad - bottomPad
-        let byColumns = (bounds.width - margin * 2 - gap * CGFloat(columns - 1)) / CGFloat(columns)
+        let byColumns = (bounds.width - gap * CGFloat(columns + 1)) / CGFloat(columns)
         let rowHeight = (available - gap * CGFloat(rowsPerScreen - 1)) / CGFloat(rowsPerScreen)
         let byHeight = (rowHeight - headerHeight) * bounds.width / bounds.height
         let cardWidth = min(byColumns, byHeight)
         let cardHeight = cardWidth * bounds.height / bounds.width + headerHeight
         let perScreen = columns * rowsPerScreen
-        let pages = max(1, (items.count + perScreen - 1) / perScreen)
         let blockRows = items.count <= perScreen
             ? (items.count + columns - 1) / columns
             : rowsPerScreen
         let blockHeight = CGFloat(blockRows) * cardHeight + gap * CGFloat(max(blockRows - 1, 0))
-        let startY = topPad + (available - blockHeight) / 2
-        let blockWidth = CGFloat(columns) * cardWidth + gap * CGFloat(columns - 1)
-        let startX = (bounds.width - blockWidth) / 2
+        let startY = max((bounds.height - blockHeight) / 2, safeAreaInsets.top + 6)
+        gridStride = CGFloat(columns) * (cardWidth + gap)
         var frames: [CGRect] = []
-        for index in items.indices {
-            let page = index / perScreen
-            let slot = index % perScreen
-            let row = slot / columns
-            let column = slot % columns
-            frames.append(CGRect(
-                x: CGFloat(page) * bounds.width + startX + CGFloat(column) * (cardWidth + gap),
-                y: startY + CGFloat(row) * (cardHeight + gap),
-                width: cardWidth, height: cardHeight))
+        if items.count <= perScreen {
+            let blockWidth = CGFloat(columns) * cardWidth + gap * CGFloat(columns - 1)
+            let startX = (bounds.width - blockWidth) / 2
+            for index in items.indices {
+                frames.append(CGRect(
+                    x: startX + CGFloat(index % columns) * (cardWidth + gap),
+                    y: startY + CGFloat(index / columns) * (cardHeight + gap),
+                    width: cardWidth, height: cardHeight))
+            }
+            scrollView.contentSize = CGSize(width: bounds.width, height: bounds.height)
+        } else {
+            var lastColumn = 0
+            for index in items.indices {
+                let page = index / perScreen
+                let slot = index % perScreen
+                let column = page * columns + slot % columns
+                lastColumn = max(lastColumn, column)
+                frames.append(CGRect(
+                    x: gap + CGFloat(column) * (cardWidth + gap),
+                    y: startY + CGFloat(slot / columns) * (cardHeight + gap),
+                    width: cardWidth, height: cardHeight))
+            }
+            scrollView.contentSize = CGSize(
+                width: gap + CGFloat(lastColumn + 1) * (cardWidth + gap),
+                height: bounds.height)
         }
-        scrollView.contentSize = CGSize(
-            width: CGFloat(pages) * bounds.width,
-            height: bounds.height)
         return frames
     }
 
@@ -316,15 +340,14 @@ final class LCMultitaskSwitcherView: UIView, UIGestureRecognizerDelegate {
     /// The whole grid follows any horizontal drag,
     /// wherever on the stage it starts: past either
     /// end the cards resist, and a release settles on
-    /// a screen boundary — the projection picks the
-    /// page, one screen per throw at most, the way
+    /// the next stop — the projection picks the
+    /// stop, one screen per throw at most, the way
     /// the home screen pages. (A card's own upward
     /// flick still closes it: the stage pan waits on
     /// that flick's failure, and a vertical drag
     /// simply moves nothing sideways.)
     @objc private func handleStagePan(_ gesture: UIPanGestureRecognizer) {
         let maxOffset = max(0, scrollView.contentSize.width - bounds.width)
-        let lastPage = max(0, scrollView.contentSize.width / bounds.width - 1)
         switch gesture.state {
         case .began:
             stageSettleAnimator?.stopAnimation(true)
@@ -342,11 +365,16 @@ final class LCMultitaskSwitcherView: UIView, UIGestureRecognizerDelegate {
         case .ended, .cancelled:
             let velocity = -gesture.velocity(in: self).x
             let projected = scrollView.contentOffset.x + velocity * 0.22
-            let startPage = (stagePanStartOffset / bounds.width).rounded()
-            var page = (projected / bounds.width).rounded()
+            // Stops sit a stride apart — a screen's
+            // worth of columns at the grid's rhythm —
+            // and the last stop is the ribbon's end,
+            // so the final screen rests with the same
+            // gap at its right edge.
+            let stride = max(gridStride, 1)
+            let startPage = (stagePanStartOffset / stride).rounded()
+            var page = (projected / stride).rounded()
             page = min(max(page, startPage - 1), startPage + 1)
-            page = min(max(page, 0), lastPage)
-            let target = page * bounds.width
+            let target = min(max(page * stride, 0), maxOffset)
             let distance = abs(target - scrollView.contentOffset.x)
             let animator = UIViewPropertyAnimator(
                 duration: min(0.5, max(0.18, Double(distance) / 1400)),

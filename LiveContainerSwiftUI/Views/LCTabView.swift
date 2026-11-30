@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftUI
+import UserNotifications
 
 struct LCTabView: View {
     @State var errorShow = false
@@ -106,6 +107,7 @@ struct LCTabView: View {
         }
         .task {
             migrateDownloadsPageSwitch()
+            clearSideStoreLeftoverNotifications()
             closeDuplicatedWindow()
             checkLastLaunchError()
             checkTeamId()
@@ -168,6 +170,30 @@ struct LCTabView: View {
            let hidden = defaults.object(forKey: "LCDownloadsPageHidden") as? Bool {
             defaults.set(!hidden, forKey: "LCDownloadsPageEnabled")
             defaults.removeObject(forKey: "LCDownloadsPageHidden")
+        }
+    }
+
+    /// The standalone build carries no SideStore, so
+    /// any notification still scheduled under this
+    /// app's name is a leftover from a combined build
+    /// the user overwrote (Ann 2026-11-30: the bundled
+    /// SideStore's expiry reminders kept arriving,
+    /// lock screen and notification center alike,
+    /// after she switched to the standalone). LC
+    /// itself never schedules notifications, so
+    /// clearing them all here costs nothing; a
+    /// combined build (SideStore present) is left
+    /// untouched — over there, reminding is
+    /// SideStore's own job.
+    func clearSideStoreLeftoverNotifications() {
+        guard !UserDefaults.sideStoreExist() else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removeAllDeliveredNotifications()
+        center.removeAllPendingNotificationRequests()
+        if #available(iOS 16.0, *) {
+            center.setBadgeCount(0)
+        } else {
+            UIApplication.shared.applicationIconBadgeNumber = 0
         }
     }
 

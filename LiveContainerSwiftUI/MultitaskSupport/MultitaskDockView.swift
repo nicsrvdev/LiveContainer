@@ -506,7 +506,7 @@ class AppInfoProvider {
     /// (the pull only opens; it never selects), and
     /// inside the switcher everything is taps: a card
     /// switches, a swipe up on a card closes its app,
-    /// the empty stage dismisses. The cards show
+    /// the empty stage goes Home. The cards show
     /// cached still snapshots, never live windows —
     /// the live surfaces are hidden for the switcher's
     /// whole open life, which is what keeps it smooth
@@ -665,20 +665,21 @@ class AppInfoProvider {
         }
         buildSwitcherBackdropIfNeeded(in: parent)
         switcherFrontUUID = frontAppUUID
-        // Cards in dock order, Home last — the order
-        // the dock itself uses. Snapshots come from
-        // the cache (see the snapshot section below);
-        // an app with no cached photo is captured live
-        // here, while its window is still on stage.
+        // Cards in dock order — the order the dock
+        // itself uses. There is no Home card (Ann
+        // 2026-11-30 asked for it gone): the empty
+        // stage's tap goes Home instead. Snapshots
+        // come from the cache (see the snapshot
+        // section below); finishOpening asks every
+        // app for a fresh photo of itself, which
+        // lands on the cards as the files arrive.
         let current = frontAppUUID ?? previousAppUUID
-        var items: [LCMultitaskSwitcherView.Item] = apps.map { app in
+        let items: [LCMultitaskSwitcherView.Item] = apps.map { app in
             LCMultitaskSwitcherView.Item(
                 uuid: app.appUUID, name: app.appName,
                 icon: switcherIcon(for: app),
                 snapshot: switcherSnapshot(for: app))
         }
-        items.append(LCMultitaskSwitcherView.Item(
-            uuid: nil, name: "lc.multitask.quickSwitchHome".loc, icon: nil, snapshot: nil))
         let switcher = LCMultitaskSwitcherView(
             style: handleExpandMode == 2 ? .ipad : .iphone,
             items: items, currentUUID: current)
@@ -690,8 +691,10 @@ class AppInfoProvider {
         switcher.onCloseApp = { [weak self] uuid in
             self?.switcherDidClose(uuid: uuid)
         }
-        switcher.onHome = { [weak self] in self?.switcherDidChooseHome() }
-        switcher.onDismiss = { [weak self] in self?.dismissAppSwitcher() }
+        // The empty stage's tap goes Home (Ann
+        // 2026-11-30), now that the Home card is
+        // gone: every window minimizes away.
+        switcher.onDismiss = { [weak self] in self?.switcherDidChooseHome() }
         parent.addSubview(switcher)
         parent.bringSubviewToFront(handle)
         appSwitcherView = switcher
@@ -711,6 +714,7 @@ class AppInfoProvider {
         freezeSwitcherWindows()
         settleSwitcherBackdrop()
         switcher.animateIn()
+        requestSwitcherSnapshots()
     }
 
     private func freezeSwitcherWindows() {
@@ -735,8 +739,7 @@ class AppInfoProvider {
     /// its card itself, the way it grows minimized
     /// apps out of their dock icons. Every other
     /// window is restored first.
-    private func switcherDidSelect(uuid: String?, cardRect: CGRect) {
-        guard let uuid else { switcherDidChooseHome(); return }
+    private func switcherDidSelect(uuid: String, cardRect: CGRect) {
         let target = apps.first(where: { $0.appUUID == uuid })?.view
         let wasFront = uuid == switcherFrontUUID
         for entry in switcherHiddenWindows where !entry.wasHidden {
@@ -913,28 +916,27 @@ class AppInfoProvider {
     // MARK: - Switcher snapshot cache
 
     /// Still photos for the switcher's cards, one per
-    /// running app, refreshed at the moments an app's
-    /// picture is known-good rather than at the
-    /// switcher's open (Ann 2026-11-30: an app that
-    /// went to the back before it finished loading
-    /// must not be photographed mid-load). An app is
-    /// captured as it leaves the front, again once it
-    /// has sat in front for a couple of seconds, and
-    /// again a few seconds after leaving — in the
-    /// background, where it goes on rendering (LC
-    /// keeps every guest scene in the foreground), so
-    /// a load that was unfinished at the switch has
-    /// finished by then. A capture
-    /// that comes back near-uniform (a loading screen,
-    /// a blank page) never counts as a photo: the
-    /// cache keeps its older picture, and an app with
-    /// no picture at all gets the switcher's
-    /// placeholder card. Memory first, JPEGs in the
-    /// app-group container behind it, so the cache
-    /// survives relaunches of the host.
+    /// running app. The host only KEEPS the photos —
+    /// it cannot take them: a guest's content reaches
+    /// the stage as a scene presentation surface, and
+    /// drawing that surface renders blank (Ann
+    /// 2026-11-30: the cards came out white). So each
+    /// guest photographs its own window (guest side:
+    /// LCSwitcherCaptureSnapshot in
+    /// TweakLoader/UIKit+GuestHooks.m) and files the
+    /// JPEG here, in the app-group container; the
+    /// guest judges flatness and timing itself. The
+    /// host's parts: this memory cache over those
+    /// files, and — when the switcher opens — a
+    /// broadcast asking every running app for a fresh
+    /// photo, whose arrivals are picked up below and
+    /// landed on the open cards. An app with no photo
+    /// at all gets the switcher's placeholder card.
     private var switcherSnapshots: [String: UIImage] = [:]
-    private var switcherSettleWork: [String: DispatchWorkItem] = [:]
-    private var switcherBackgroundWork: [String: DispatchWorkItem] = [:]
+    /// When each filed photo was last seen to change,
+    /// so an open switcher only reloads what a guest
+    /// actually re-photographed.
+    private var switcherSnapshotFileDates: [String: Date] = [:]
 
     private var switcherSnapshotDirectory: URL? {
         guard let container = FileManager.default.containerURL(
@@ -948,132 +950,63 @@ class AppInfoProvider {
         if let image = switcherSnapshots[app.appUUID] {
             return image
         }
-        if let directory = switcherSnapshotDirectory {
-            let file = directory.appendingPathComponent(app.appUUID + ".jpg")
-            if let image = UIImage(contentsOfFile: file.path) {
-                switcherSnapshots[app.appUUID] = image
-                return image
-            }
-        }
-        // No cached photo: one live capture, taken
-        // while the window is still on stage.
-        captureSwitcherSnapshot(for: app)
-        return switcherSnapshots[app.appUUID]
+        return loadSwitcherSnapshotFromDisk(uuid: app.appUUID)
     }
 
-    /// One capture. A minimized window is hidden
-    /// host-side, but its app never stopped rendering
-    /// (LC keeps every guest scene in the foreground),
-    /// so a background window can be photographed
-    /// as-is: the cover is lifted for the length of
-    /// the draw and put straight back, all inside this
-    /// one call — no frame reaches the screen in
-    /// between. Windows the switcher itself froze are
-    /// never touched. Returns whether a usable photo
-    /// was stored (the flatness check below is the
-    /// judge).
+    /// Read one filed photo into the memory cache,
+    /// decoded ahead of display so a card never
+    /// stalls a scroll on a lazy JPEG decode.
     @discardableResult
-    private func captureSwitcherSnapshot(for app: DockAppModel) -> Bool {
-        guard let view = app.view,
-              view.bounds.width > 10, view.bounds.height > 10 else { return false }
-        if switcherHiddenWindows.contains(where: { $0.view === view }) {
-            return false
+    private func loadSwitcherSnapshotFromDisk(uuid: String) -> UIImage? {
+        guard let directory = switcherSnapshotDirectory else { return nil }
+        let file = directory.appendingPathComponent(uuid + ".jpg")
+        guard let image = UIImage(contentsOfFile: file.path) else { return nil }
+        let decoded = image.preparingForDisplay() ?? image
+        switcherSnapshots[uuid] = decoded
+        if let date = (try? FileManager.default.attributesOfItem(
+            atPath: file.path))?[.modificationDate] as? Date {
+            switcherSnapshotFileDates[uuid] = date
         }
-        let wasHidden = view.isHidden
-        if wasHidden { view.isHidden = false }
-        defer { if wasHidden { view.isHidden = true } }
-        let maxSide: CGFloat = 760
-        let scale = min(1, maxSide / max(view.bounds.width, view.bounds.height))
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = true
-        let image = UIGraphicsImageRenderer(size: view.bounds.size, format: format).image { _ in
-            view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
+        return decoded
+    }
+
+    /// Ask every running app for a fresh photo of
+    /// itself, then pick the arrivals up as they
+    /// land: guests draw and file within a few
+    /// hundred milliseconds, so the pickups sweep a
+    /// short ladder after the broadcast. Pickups also
+    /// warm the cache for the next open.
+    private func requestSwitcherSnapshots() {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.livecontainer.switcher.requestSnapshot" as CFString),
+            nil, nil, true)
+        for delay in [0.5, 1.2, 2.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.reloadSwitcherSnapshotsFromDisk()
+            }
         }
-        guard isUsableSwitcherSnapshot(image) else { return false }
-        switcherSnapshots[app.appUUID] = image
-        if let directory = switcherSnapshotDirectory {
+    }
+
+    /// Land any photo a guest re-filed since it was
+    /// last seen on its open card.
+    private func reloadSwitcherSnapshotsFromDisk() {
+        guard let directory = switcherSnapshotDirectory else { return }
+        for app in apps {
             let file = directory.appendingPathComponent(app.appUUID + ".jpg")
-            DispatchQueue.global(qos: .utility).async {
-                if let data = image.jpegData(compressionQuality: 0.72) {
-                    try? data.write(to: file, options: .atomic)
-                }
+            guard let date = (try? FileManager.default.attributesOfItem(
+                atPath: file.path))?[.modificationDate] as? Date,
+                  switcherSnapshotFileDates[app.appUUID] != date else { continue }
+            switcherSnapshotFileDates[app.appUUID] = date
+            if let image = loadSwitcherSnapshotFromDisk(uuid: app.appUUID) {
+                appSwitcherView?.setSnapshot(image, for: app.appUUID)
             }
         }
-        return true
-    }
-
-    /// The background photo (Ann 2026-11-30): an app
-    /// that left the front still loading is
-    /// photographed again a few seconds later, in the
-    /// background — by then it has finished loading
-    /// and the photo is whole. A capture that still
-    /// comes back near-uniform only means it was taken
-    /// too early: it retries a few times before giving
-    /// up, so the flatness check is a timer here,
-    /// never a verdict on the app.
-    private func scheduleSwitcherBackgroundSnapshot(uuid: String, attempt: Int = 0) {
-        switcherBackgroundWork[uuid]?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.appSwitcherView == nil,
-                  let app = self.apps.first(where: { $0.appUUID == uuid }) else { return }
-            if !self.captureSwitcherSnapshot(for: app), attempt < 3 {
-                self.scheduleSwitcherBackgroundSnapshot(uuid: uuid, attempt: attempt + 1)
-            }
-        }
-        switcherBackgroundWork[uuid] = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
-    }
-
-    /// A near-uniform frame is not a photo (Ann
-    /// 2026-11-30): loading screens and blank pages
-    /// are one flat colour; real content never is.
-    /// Judged on an 8×8 shrink's luminance spread.
-    private func isUsableSwitcherSnapshot(_ image: UIImage) -> Bool {
-        guard let cgImage = image.cgImage else { return false }
-        let side = 8
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
-        guard let context = CGContext(data: &pixels, width: side, height: side,
-                                      bitsPerComponent: 8, bytesPerRow: side * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            return false
-        }
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
-        var luminances: [Double] = []
-        for index in stride(from: 0, to: pixels.count, by: 4) {
-            luminances.append(0.299 * Double(pixels[index])
-                + 0.587 * Double(pixels[index + 1])
-                + 0.114 * Double(pixels[index + 2]))
-        }
-        let mean = luminances.reduce(0, +) / Double(luminances.count)
-        let variance = luminances.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(luminances.count)
-        return variance.squareRoot() > 6
-    }
-
-    /// The settle capture: an app that has just come
-    /// to the front is photographed once it has sat
-    /// there two seconds — loading screens have
-    /// passed by then. Switching away first leaves the
-    /// leaving capture (taken at the switch itself) as
-    /// that app's photo.
-    private func scheduleSwitcherSettleSnapshot(uuid: String) {
-        switcherSettleWork[uuid]?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, self.frontAppUUID == uuid,
-                  let app = self.apps.first(where: { $0.appUUID == uuid }) else { return }
-            self.captureSwitcherSnapshot(for: app)
-        }
-        switcherSettleWork[uuid] = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
     }
 
     private func pruneSwitcherSnapshot(uuid: String) {
-        switcherSettleWork[uuid]?.cancel()
-        switcherSettleWork[uuid] = nil
-        switcherBackgroundWork[uuid]?.cancel()
-        switcherBackgroundWork[uuid] = nil
         switcherSnapshots[uuid] = nil
+        switcherSnapshotFileDates[uuid] = nil
         if let directory = switcherSnapshotDirectory {
             try? FileManager.default.removeItem(
                 at: directory.appendingPathComponent(uuid + ".jpg"))
@@ -1556,16 +1489,11 @@ class AppInfoProvider {
             return false
         }
 
-        // The app leaving the front is photographed as
-        // it goes — the switcher cache's leaving shot,
-        // taken while its window is still on stage —
-        // and again a few seconds later in the
-        // background, in case it left still loading.
-        if let front = frontAppUUID, front != uuid,
-           let leaving = apps.first(where: { $0.appUUID == front }) {
-            captureSwitcherSnapshot(for: leaving)
-            scheduleSwitcherBackgroundSnapshot(uuid: front)
-        }
+        // No photograph is taken here: the app
+        // leaving the front photographs itself as it
+        // resigns active, guest-side (see the
+        // snapshot cache) — the host cannot draw a
+        // guest's scene surface.
 
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
@@ -1579,10 +1507,6 @@ class AppInfoProvider {
                 // can never ride back in with it (Ann 2026-11-24).
                 syncTapOutsideScrim()
                 updateStatusBarFix()
-                // The newcomer is photographed once it
-                // has settled in front (see the snapshot
-                // cache): not now, mid-arrival.
-                scheduleSwitcherSettleSnapshot(uuid: uuid)
                 return true
             }
         }
@@ -1755,14 +1679,6 @@ class AppInfoProvider {
     
     @objc public func minimizeAllWindows(except: DecoratedAppSceneViewController? = nil) {
         DispatchQueue.main.async {
-            // Going home photographs the front app as it
-            // leaves — the switcher cache's leaving shot
-            // — and again a few seconds later in the
-            // background, in case it left still loading.
-            if except == nil, let index = self.frontAppIndex() {
-                self.captureSwitcherSnapshot(for: self.apps[index])
-                self.scheduleSwitcherBackgroundSnapshot(uuid: self.apps[index].appUUID)
-            }
             self.apps.forEach { app in
                 if let vc = app.view?._viewDelegate() as? DecoratedAppSceneViewController,
                    vc != except {

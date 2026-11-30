@@ -674,8 +674,11 @@ class AppInfoProvider {
         // stage's tap goes Home instead. Snapshots
         // come from the cache (see the snapshot
         // section below); finishOpening asks every
-        // app for a fresh photo of itself, which
-        // lands on the cards as the files arrive.
+        // app for a fresh photo of itself, which only
+        // refills the cache for the next open — the
+        // open cards keep the photos they were built
+        // with (Ann 2026-11-30: no watching the
+        // pictures change under her).
         let items: [LCMultitaskSwitcherView.Item] = apps.map { app in
             LCMultitaskSwitcherView.Item(
                 uuid: app.appUUID, name: app.appName,
@@ -939,12 +942,13 @@ class AppInfoProvider {
     /// host's parts: this memory cache over those
     /// files, and — when the switcher opens — a
     /// broadcast asking every running app for a fresh
-    /// photo, whose arrivals are picked up below and
-    /// landed on the open cards. An app with no photo
-    /// at all gets the switcher's placeholder card.
+    /// photo, whose arrivals are picked up below
+    /// into this cache only, never onto the open
+    /// cards. An app with no photo at all gets the
+    /// switcher's placeholder card.
     private var switcherSnapshots: [String: UIImage] = [:]
     /// When each filed photo was last seen to change,
-    /// so an open switcher only reloads what a guest
+    /// so the pickups only reload what a guest
     /// actually re-photographed.
     private var switcherSnapshotFileDates: [String: Date] = [:]
 
@@ -984,8 +988,10 @@ class AppInfoProvider {
     /// itself, then pick the arrivals up as they
     /// land: guests draw and file within a few
     /// hundred milliseconds, so the pickups sweep a
-    /// short ladder after the broadcast. Pickups also
-    /// warm the cache for the next open.
+    /// short ladder after the broadcast. The pickups
+    /// only warm the cache for the next open; the
+    /// cards of the switcher that asked keep the
+    /// photos they opened with.
     private func requestSwitcherSnapshots() {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(),
@@ -998,8 +1004,11 @@ class AppInfoProvider {
         }
     }
 
-    /// Land any photo a guest re-filed since it was
-    /// last seen on its open card.
+    /// Take any photo a guest re-filed since it was
+    /// last seen into the cache. Deliberately not
+    /// onto a card: a switcher that is open keeps
+    /// the photos it opened with, and the fresh ones
+    /// are what the next open picks.
     private func reloadSwitcherSnapshotsFromDisk() {
         guard let directory = switcherSnapshotDirectory else { return }
         for app in apps {
@@ -1008,9 +1017,7 @@ class AppInfoProvider {
                 atPath: file.path))?[.modificationDate] as? Date,
                   switcherSnapshotFileDates[app.appUUID] != date else { continue }
             switcherSnapshotFileDates[app.appUUID] = date
-            if let image = loadSwitcherSnapshotFromDisk(uuid: app.appUUID) {
-                appSwitcherView?.setSnapshot(image, for: app.appUUID)
-            }
+            loadSwitcherSnapshotFromDisk(uuid: app.appUUID)
         }
     }
 

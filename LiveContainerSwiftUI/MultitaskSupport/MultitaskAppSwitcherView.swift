@@ -131,17 +131,6 @@ final class LCMultitaskSwitcherView: UIView, UIGestureRecognizerDelegate {
         cards.first(where: { $0.uuid == uuid })?.setIcon(icon)
     }
 
-    /// A photo the app took of itself after the
-    /// switcher opened (the host asks every running
-    /// app for a fresh one at open) lands on its
-    /// card, replacing the placeholder or the older
-    /// photo filed earlier.
-    func setSnapshot(_ snapshot: UIImage, for uuid: String) {
-        guard let index = items.firstIndex(where: { $0.uuid == uuid }) else { return }
-        items[index].snapshot = snapshot
-        cards.first(where: { $0.uuid == uuid })?.setSnapshot(snapshot)
-    }
-
     // MARK: Layout
 
     override func layoutSubviews() {
@@ -404,12 +393,6 @@ private final class LCMultitaskSwitcherCard: UIView, UIGestureRecognizerDelegate
     func setIcon(_ icon: UIImage) {
         iconView.image = icon
         placeholderIconView.image = icon
-    }
-
-    func setSnapshot(_ snapshot: UIImage) {
-        previewView.image = snapshot
-        previewView.isHidden = false
-        slateView.isHidden = true
     }
 
     override func layoutSubviews() {

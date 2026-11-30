@@ -512,15 +512,16 @@ class AppInfoProvider {
     /// whole open life, which is what keeps it smooth
     /// where Weizhu's live-card switcher stutters.
     private var appSwitcherView: LCMultitaskSwitcherView?
-    /// The switcher's backdrop and, when it is the
-    /// frosted-glass kind, the animator holding its
-    /// blur strength (see makeSwitcherBackdrop).
+    /// The switcher's backdrop and the animator
+    /// holding its blur strength (see
+    /// makeSwitcherBackdrop).
     private var switcherBackdrop: UIView?
     private var switcherBackdropAnimator: UIViewPropertyAnimator?
     /// How far toward full blur the backdrop may go:
-    /// 1 − the transparency she picked. Meaningless
-    /// for the plain dim.
-    private var switcherBackdropStrength: CGFloat = 1
+    /// fixed at her word (Ann 2026-11-30) — the blur
+    /// sits at 60% transparency, so its fraction
+    /// caps at 0.4.
+    private let switcherBackdropStrength: CGFloat = 0.4
     /// True between a pull's first lean and its commit
     /// or retract: the backdrop (and, for the card
     /// forms, the switcher itself) is on stage
@@ -542,27 +543,6 @@ class AppInfoProvider {
     private var handleExpandMode: Int {
         let stored = LCUtils.appGroupUserDefault.integer(forKey: "LCHandleExpandMode")
         return stored == 1 ? 2 : stored
-    }
-
-    /// Her frosted-glass switch for the switcher's
-    /// backdrop (Ann 2026-11-30: the blur that shipped
-    /// unconditionally, was ordered out, and returns
-    /// as her own setting). Off, the backdrop is the
-    /// plain dim, the same depth as the dock's scrim.
-    private var switcherBlurEnabled: Bool {
-        LCUtils.appGroupUserDefault.bool(forKey: "LCQuickSwitchBlur")
-    }
-
-    /// The blur's strength cap, from her transparency
-    /// slider: the slider stores a transparency
-    /// (default 30%, at most 90% — a fully transparent
-    /// blur would be no backdrop at all), so the
-    /// strength is what remains of it.
-    private var switcherBlurStrength: CGFloat {
-        let defaults = LCUtils.appGroupUserDefault
-        let stored = defaults.object(forKey: "LCQuickSwitchBlurTransparency") as? Double
-        let transparency = min(max(stored ?? 0.3, 0), 0.9)
-        return CGFloat(1 - transparency)
     }
 
     /// How far in (pt) a pull on the handle must reach
@@ -834,40 +814,30 @@ class AppInfoProvider {
 
     // MARK: - Switcher backdrop
 
-    /// One switcher backdrop, in whichever material
-    /// her setting picks. Frosted glass (her switch
-    /// on): a dark material blur whose strength lives
-    /// in an animator's fraction, capped at her
-    /// transparency's complement — the stage keeps its
-    /// colours but loses every detail that fought the
-    /// cards, the way iOS blurs the stage behind its
-    /// own switcher. Plain (her switch off): the black
-    /// dim at a fifth, the dock scrim's depth. The
-    /// backdrop takes no touches; the switcher above
-    /// it fields them.
+    /// The switcher's one backdrop: frosted glass
+    /// (Ann 2026-11-30: the plain black dim is gone,
+    /// and the blur's switch and slider with it —
+    /// the blur is simply what the backdrop is, at
+    /// the fixed strength above). A dark material
+    /// blur whose strength lives in an animator's
+    /// fraction — the stage keeps its colours but
+    /// loses every detail that fought the cards, the
+    /// way iOS blurs the stage behind its own
+    /// switcher. The backdrop takes no touches; the
+    /// switcher above it fields them.
     private func makeSwitcherBackdrop(in parent: UIView)
         -> (view: UIView, animator: UIViewPropertyAnimator?) {
-        if switcherBlurEnabled {
-            let veil = UIVisualEffectView(effect: nil)
-            veil.frame = parent.bounds
-            veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            veil.isUserInteractionEnabled = false
-            parent.addSubview(veil)
-            let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) {
-                veil.effect = UIBlurEffect(style: .systemThinMaterialDark)
-            }
-            animator.pausesOnCompletion = true
-            animator.fractionComplete = 0
-            switcherBackdropStrength = switcherBlurStrength
-            return (veil, animator)
+        let veil = UIVisualEffectView(effect: nil)
+        veil.frame = parent.bounds
+        veil.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        veil.isUserInteractionEnabled = false
+        parent.addSubview(veil)
+        let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) {
+            veil.effect = UIBlurEffect(style: .systemThinMaterialDark)
         }
-        let dim = UIView(frame: parent.bounds)
-        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        dim.backgroundColor = .black
-        dim.alpha = 0
-        dim.isUserInteractionEnabled = false
-        parent.addSubview(dim)
-        return (dim, nil)
+        animator.pausesOnCompletion = true
+        animator.fractionComplete = 0
+        return (veil, animator)
     }
 
     private func buildSwitcherBackdropIfNeeded(in parent: UIView) {
@@ -880,31 +850,20 @@ class AppInfoProvider {
         }
     }
 
-    /// Drive the backdrop to a pull progress: the blur
-    /// scrubs its strength and fades in, the plain dim
-    /// just deepens.
+    /// Drive the backdrop to a pull progress: the
+    /// blur scrubs its strength and fades in with it.
     private func scrubSwitcherBackdrop(progress: CGFloat) {
-        if let animator = switcherBackdropAnimator {
-            animator.fractionComplete = progress * switcherBackdropStrength
-            switcherBackdrop?.alpha = progress
-        } else {
-            switcherBackdrop?.alpha = 0.20 * progress
-        }
+        switcherBackdropAnimator?.fractionComplete = progress * switcherBackdropStrength
+        switcherBackdrop?.alpha = progress
     }
 
     /// The backdrop at rest, fully open. A committed
     /// pull is already here (its progress reached 1),
     /// so this only visibly runs for tap opens.
     private func settleSwitcherBackdrop() {
-        if let animator = switcherBackdropAnimator {
-            animator.fractionComplete = switcherBackdropStrength
-            UIView.animate(withDuration: 0.25) {
-                self.switcherBackdrop?.alpha = 1
-            }
-        } else {
-            UIView.animate(withDuration: 0.25) {
-                self.switcherBackdrop?.alpha = 0.20
-            }
+        switcherBackdropAnimator?.fractionComplete = switcherBackdropStrength
+        UIView.animate(withDuration: 0.25) {
+            self.switcherBackdrop?.alpha = 1
         }
     }
 

@@ -748,12 +748,18 @@ class AppInfoProvider {
             }
         }
         switcherHiddenWindows = []
-        tearDownAppSwitcher()
+        // A card was picked: the switcher leaves at
+        // once, unfaded, so the only thing moving on
+        // screen is the picked window growing out of
+        // its card (Ann 2026-11-30) — the fade is kept
+        // for the plain ways out (dismissAppSwitcher,
+        // switcherDidChooseHome).
+        tearDownAppSwitcher(animated: false)
         if wasFront {
             // Already in front: no switch, just unfreeze.
             target?.isHidden = false
         } else {
-            _ = bringMultitaskViewToFront(uuid: uuid, from: cardRect)
+            _ = bringMultitaskViewToFront(uuid: uuid, from: cardRect, sourceIsCard: true)
         }
     }
 
@@ -784,18 +790,22 @@ class AppInfoProvider {
         tearDownAppSwitcher()
     }
 
-    private func tearDownAppSwitcher() {
+    private func tearDownAppSwitcher(animated: Bool = true) {
         let switcher = appSwitcherView
         appSwitcherView = nil
         switcherFrontUUID = nil
         if let switcher {
-            UIView.animate(withDuration: 0.18, animations: {
-                switcher.alpha = 0
-            }, completion: { _ in
+            if animated {
+                UIView.animate(withDuration: 0.18, animations: {
+                    switcher.alpha = 0
+                }, completion: { _ in
+                    switcher.removeFromSuperview()
+                })
+            } else {
                 switcher.removeFromSuperview()
-            })
+            }
         }
-        removeSwitcherBackdrop(animated: true)
+        removeSwitcherBackdrop(animated: animated)
     }
 
     /// The switcher's card icons, from the same cache
@@ -1484,7 +1494,7 @@ class AppInfoProvider {
     // caller knows which icon was tapped (dock icon, grid cell, banner),
     // it passes that icon's frame in window coordinates and the window
     // grows out of it, iOS-style (Ann 2026-11-23).
-    func bringMultitaskViewToFront(uuid: String, from sourceRect: CGRect? = nil) -> Bool {
+    func bringMultitaskViewToFront(uuid: String, from sourceRect: CGRect? = nil, sourceIsCard: Bool = false) -> Bool {
         guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
             return false
         }
@@ -1498,7 +1508,7 @@ class AppInfoProvider {
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
                 passURLSchemeToView(targetView)
-                animateViewAppearance(targetView, from: sourceRect, in: window)
+                animateViewAppearance(targetView, from: sourceRect, in: window, sourceIsCard: sourceIsCard)
                 // Every reopen path funnels through here (home
                 // grid, banner, dock icon, previous-app jump):
                 // re-derive the window's scrim from the dock's
@@ -1523,7 +1533,7 @@ class AppInfoProvider {
         }
     }
 
-    private func animateViewAppearance(_ view: UIView, from sourceRect: CGRect?, in window: UIWindow) {
+    private func animateViewAppearance(_ view: UIView, from sourceRect: CGRect?, in window: UIWindow, sourceIsCard: Bool = false) {
         let isHidden = view.isHidden || view.alpha < 0.1
         let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController
         let isMaximized = decoratedVC?.isMaximized ?? false
@@ -1557,7 +1567,13 @@ class AppInfoProvider {
                 zoomsFromRect = true
                 let startRect = superview.convert(effectiveRect, from: window)
                 view.frame = startRect
-                view.layer.cornerRadius = startRect.height * 0.22
+                // 起点圆角要和被点的东西一致：从切换器卡片长出时用卡
+                // 片自己的等比圆角（与卡片显示时同一个数），窗口看着
+                // 就是卡片本身在变大；从图标长出时沿用图标圆角的
+                // 0.22×高（Ann 2026-11-30）。
+                view.layer.cornerRadius = sourceIsCard
+                    ? LCSwitcherCardMetrics.previewCornerRadius(previewWidth: startRect.width)
+                    : startRect.height * 0.22
                 view.alpha = 1.0
                 view.isHidden = false
             } else {

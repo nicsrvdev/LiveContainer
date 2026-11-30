@@ -34,7 +34,7 @@ enum LCMultitaskSwitcherStyle {
 /// radius is read off the display itself, with a
 /// proportional fallback for displays that do not
 /// report one.
-private enum LCSwitcherCardMetrics {
+enum LCSwitcherCardMetrics {
     static let displayCornerRadius: CGFloat = {
         for key in ["_displayCornerRadius", "displayCornerRadius"] {
             if let value = UIScreen.main.value(forKey: key) as? NSNumber,

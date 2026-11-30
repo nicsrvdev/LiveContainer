@@ -646,7 +646,7 @@ class AppInfoProvider {
             expandDockFromHidden()
             beginDockScrub()
         } else if appSwitcherView != nil {
-            finishOpeningAppSwitcher()
+            finishOpeningAppSwitcher(staggeredEntrance: false)
         }
     }
 
@@ -802,7 +802,7 @@ class AppInfoProvider {
         appSwitcherView = switcher
         switcher.setReveal(0)
         if !peeking {
-            finishOpeningAppSwitcher()
+            finishOpeningAppSwitcher(staggeredEntrance: true)
         }
     }
 
@@ -811,11 +811,20 @@ class AppInfoProvider {
     /// (the cards are stills; nothing under the
     /// switcher renders), settle the backdrop, and
     /// spring the cards in.
-    private func finishOpeningAppSwitcher() {
+    private func finishOpeningAppSwitcher(staggeredEntrance: Bool) {
         guard let switcher = appSwitcherView else { return }
         freezeSwitcherWindows()
         settleSwitcherBackdrop()
-        switcher.animateIn()
+        // The cards are built by the first layout;
+        // force it now so the entrance has cards to
+        // land (the tap's stagger) or to settle (the
+        // pull's landing).
+        switcher.layoutIfNeeded()
+        if staggeredEntrance {
+            switcher.animateIn()
+        } else {
+            switcher.settleIn()
+        }
         requestSwitcherSnapshots()
     }
 
@@ -850,13 +859,13 @@ class AppInfoProvider {
             }
         }
         switcherHiddenWindows = []
-        // A card was picked: the switcher leaves at
-        // once, unfaded, so the only thing moving on
-        // screen is the picked window growing out of
-        // its card (Ann 2026-11-30) — the fade is kept
-        // for the plain ways out (dismissAppSwitcher,
+        // A card was picked: the picked card stays
+        // under the window growing out of it while
+        // every other card fades away (Ann 2026-11-30,
+        // later) — the plain fade is kept for the
+        // other ways out (dismissAppSwitcher,
         // switcherDidChooseHome).
-        tearDownAppSwitcher(animated: false)
+        tearDownAppSwitcherForSelection(uuid: uuid)
         if wasFront {
             // Already in front: no switch, just unfreeze.
             target?.isHidden = false
@@ -898,8 +907,14 @@ class AppInfoProvider {
         switcherFrontUUID = nil
         if let switcher {
             if animated {
-                UIView.animate(withDuration: 0.18, animations: {
+                // The plain way out mirrors the way in
+                // (Ann 2026-11-30): a fade with a slight
+                // shrink and sink, a touch quicker than
+                // the entrance.
+                UIView.animate(withDuration: 0.2, animations: {
                     switcher.alpha = 0
+                    switcher.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
+                        .translatedBy(x: 0, y: 8)
                 }, completion: { _ in
                     switcher.removeFromSuperview()
                 })
@@ -908,6 +923,21 @@ class AppInfoProvider {
             }
         }
         removeSwitcherBackdrop(animated: animated)
+    }
+
+    /// The selection way out of the switcher: the
+    /// view fades its unpicked cards and removes
+    /// itself once they are gone (see
+    /// animateSelectionExit), the backdrop fades as
+    /// usual, and the manager lets go of both at
+    /// once — the picked window's growth is the only
+    /// motion that outlives them.
+    private func tearDownAppSwitcherForSelection(uuid: String) {
+        let switcher = appSwitcherView
+        appSwitcherView = nil
+        switcherFrontUUID = nil
+        switcher?.animateSelectionExit(uuid: uuid)
+        removeSwitcherBackdrop(animated: true)
     }
 
     /// The switcher's card icons, from the same cache

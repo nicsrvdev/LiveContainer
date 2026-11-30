@@ -113,13 +113,62 @@ final class LCMultitaskSwitcherView: UIView, UIGestureRecognizerDelegate {
         transform = CGAffineTransform(scaleX: scale, y: scale)
     }
 
+    /// The tap-open entrance (Ann 2026-11-30): each
+    /// card lands in turn — from a fade, a small sink
+    /// and a slight shrink, on a spring, staggered a
+    /// beat apart in reading order. The pull-open
+    /// path never runs this: the finger's own reveal
+    /// is its entrance (see settleIn).
     func animateIn() {
+        alpha = 1
+        transform = .identity
+        for (index, card) in cards.enumerated() {
+            card.alpha = 0
+            card.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+                .translatedBy(x: 0, y: 14)
+            UIView.animate(withDuration: 0.34, delay: 0.025 * Double(index),
+                           usingSpringWithDamping: 0.84, initialSpringVelocity: 0,
+                           options: [.beginFromCurrentState]) {
+                card.alpha = 1
+                card.transform = .identity
+            }
+        }
+    }
+
+    /// The pull-open landing: the reveal already
+    /// showed the switcher at the finger's depth, so
+    /// the commit just springs the whole view the
+    /// last of the way in.
+    func settleIn() {
         UIView.animate(withDuration: 0.32, delay: 0,
                        usingSpringWithDamping: 0.86, initialSpringVelocity: 0,
                        options: [.beginFromCurrentState]) {
             self.alpha = 1
             self.transform = .identity
         }
+    }
+
+    /// The selection exit (Ann 2026-11-30): the
+    /// picked card hands over to the window growing
+    /// out of it, so its preview stays — only its
+    /// header fades, since the window grows from the
+    /// preview alone. Every other card fades out
+    /// alongside the growth, and the view removes
+    /// itself once they are gone; by then the growing
+    /// window has covered the picked preview.
+    func animateSelectionExit(uuid: String) {
+        isUserInteractionEnabled = false
+        UIView.animate(withDuration: 0.15, animations: {
+            for card in self.cards {
+                if card.uuid == uuid {
+                    card.fadeHeader()
+                } else {
+                    card.alpha = 0
+                }
+            }
+        }, completion: { _ in
+            self.removeFromSuperview()
+        })
     }
 
     /// An icon that was still loading when the
@@ -417,6 +466,17 @@ private final class LCMultitaskSwitcherCard: UIView, UIGestureRecognizerDelegate
     func setIcon(_ icon: UIImage) {
         iconView.image = icon
         placeholderIconView.image = icon
+    }
+
+    /// The selection handover: the header is not
+    /// part of the window growing out of the
+    /// preview, so it fades while the preview stays
+    /// for the window to cover. Called inside the
+    /// switcher's selection-exit animation, whose
+    /// timing it rides.
+    func fadeHeader() {
+        iconView.alpha = 0
+        nameLabel.alpha = 0
     }
 
     override func layoutSubviews() {

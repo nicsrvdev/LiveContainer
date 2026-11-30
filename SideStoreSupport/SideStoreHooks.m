@@ -22,21 +22,6 @@
 
 @end
 
-static NSMutableDictionary<NSString *, UIWindow *> *SSVersionWindows;
-static id SSSceneObserver;
-
-@interface PassthroughWindow : UIWindow
-@end
-
-@implementation PassthroughWindow
-
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event
-{
-    return nil;
-}
-
-@end
-
 @implementation UNUserNotificationCenter(SideStoreHooks)
 
 - (void)lc_addNotificationRequest:(UNNotificationRequest*)request
@@ -129,65 +114,98 @@ void SideStoreMyAppsViewController_hook_escapeButtonTapped(UICollectionViewContr
 
 
 
-static void SSInstallVersionWindow(UIWindowScene *windowScene)
+/// Both builds and the iOS build, as one plain
+/// string: the text the settings page's version
+/// label shows (styled below) and copies.
+static NSString* SSCombinedVersionPlainString(void)
 {
-    NSString *identifier = windowScene.session.persistentIdentifier;
-    if (identifier.length == 0 || SSVersionWindows[identifier] != nil) {
-        return;
-    }
-    
-    
     NSString* LCVersion = [NSString stringWithFormat:@"%@-%@",
                          NSUserDefaults.lcMainBundle.infoDictionary[@"CFBundleShortVersionString"],
                          NSUserDefaults.lcMainBundle.infoDictionary[@"LCVersionInfo"]];
-    
     NSString* SSVersion = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    
-    NSString *osVersion = [[UIDevice currentDevice] systemVersion];
+    NSString* osVersion = UIDevice.currentDevice.systemVersion;
     size_t size = 32;
     char iosBuild[32];
     sysctlbyname("kern.osversion", iosBuild, &size, NULL, 0);
-    bool isPhone = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
-    NSString* allVersionString = [NSString stringWithFormat:isPhone ? @"LC %@, SS %@\niOS %@ (%s)" : @"LC %@, SS %@, iOS %@ (%s)", LCVersion, SSVersion, osVersion, iosBuild];
+    return [NSString stringWithFormat:@"LC %@, SS %@\niOS %@ (%s)", LCVersion, SSVersion, osVersion, iosBuild];
+}
 
-    UILabel* versionLabel = [UILabel new];
-    versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    versionLabel.font = [UIFont systemFontOfSize:9 weight:UIFontWeightRegular];
-    versionLabel.textColor = UIColor.labelColor;
-    versionLabel.textAlignment = NSTextAlignmentCenter;
-    versionLabel.userInteractionEnabled = NO;
-    versionLabel.text = allVersionString;
-    versionLabel.numberOfLines = 0;
-    versionLabel.lineBreakMode = NSLineBreakByWordWrapping;
-    
-    UIViewController *rootController = [[UIViewController alloc] init];
-    rootController.view.backgroundColor = UIColor.clearColor;
-    [rootController.view addSubview:versionLabel];
-    
-    if(windowScene.keyWindow.safeAreaInsets.bottom == 0) {
-        // old devices with no bottom safe area
-        [NSLayoutConstraint activateConstraints:@[
-            [versionLabel.centerXAnchor constraintEqualToAnchor:rootController.view.centerXAnchor],
-            [versionLabel.topAnchor constraintEqualToAnchor: rootController.view.safeAreaLayoutGuide.topAnchor]
-        ]];
-    } else {
-        // new devices
-        [NSLayoutConstraint activateConstraints:@[
-            [versionLabel.centerXAnchor constraintEqualToAnchor:rootController.view.centerXAnchor],
-            [versionLabel.bottomAnchor constraintEqualToAnchor: rootController.view.safeAreaLayoutGuide.bottomAnchor
-                                                      constant: isPhone ? 22 : 0]
-        ]];
+/// The combined version string in the settings
+/// version label's own styles (Ann 2026-11-30):
+/// upstream floated these versions over every page
+/// in a passthrough window pinned above the tab
+/// bar; she ordered the window out and the versions
+/// merged into the one label at the bottom of the
+/// settings page instead.
+static NSAttributedString* SSCombinedVersionString(void)
+{
+    NSString* plain = SSCombinedVersionPlainString();
+    NSRange split = [plain rangeOfString:@"\n"];
+    NSMutableParagraphStyle* paragraphStyle = [NSMutableParagraphStyle new];
+    paragraphStyle.alignment = NSTextAlignmentCenter;
+    paragraphStyle.lineSpacing = 4;
+    NSMutableAttributedString* fullString = [NSMutableAttributedString new];
+    [fullString appendAttributedString:[[NSAttributedString alloc] initWithString:
+        [plain substringToIndex:split.location]
+        attributes:@{
+            NSFontAttributeName: [UIFont systemFontOfSize:14],
+            NSForegroundColorAttributeName: [UIColor.whiteColor colorWithAlphaComponent:0.7],
+            NSParagraphStyleAttributeName: paragraphStyle
+        }]];
+    [fullString appendAttributedString:[[NSAttributedString alloc] initWithString:
+        [plain substringFromIndex:split.location]
+        attributes:@{
+            NSFontAttributeName: [UIFont systemFontOfSize:12],
+            NSForegroundColorAttributeName: [UIColor.whiteColor colorWithAlphaComponent:0.5],
+            NSParagraphStyleAttributeName: paragraphStyle
+        }]];
+    return fullString;
+}
+
+static UILabel* SSSettingsVersionLabel(id settingsController)
+{
+    if (![settingsController respondsToSelector:@selector(versionLabel)]) {
+        return nil;
     }
-    PassthroughWindow *window = [[PassthroughWindow alloc] initWithWindowScene:windowScene];
+    return [settingsController valueForKey:@"versionLabel"];
+}
 
-    window.rootViewController = rootController;
-    window.backgroundColor = UIColor.clearColor;
+void (*SideStoreSettingsViewController_orig_viewDidload)(id self, SEL cmd) = nil;
+void SideStoreSettingsViewController_hook_viewDidload(id self, SEL cmd) {
+    if (SideStoreSettingsViewController_orig_viewDidload) {
+        SideStoreSettingsViewController_orig_viewDidload(self, cmd);
+    }
+    SSSettingsVersionLabel(self).attributedText = SSCombinedVersionString();
+}
 
-    window.windowLevel = UIWindowLevelAlert;
-
-    window.hidden = NO;
-
-    SSVersionWindows[identifier] = window;
+/// The label's tap-to-copy, re-pointed at the
+/// combined text: the original copied only the
+/// SideStore and iOS builds and restored the label
+/// from its own (now unhooked) string builder, so
+/// the feedback and the restore are mirrored here
+/// with the merged text.
+void SideStoreSettingsViewController_hook_copyVersionLabelTapped(id self, SEL cmd) {
+    UIPasteboard.generalPasteboard.string = SSCombinedVersionPlainString();
+    UILabel* versionLabel = SSSettingsVersionLabel(self);
+    NSMutableParagraphStyle* paragraphStyle = [NSMutableParagraphStyle new];
+    paragraphStyle.alignment = NSTextAlignmentCenter;
+    NSMutableAttributedString* attributed = [[NSMutableAttributedString alloc]
+        initWithString:@"Copied! "
+        attributes:@{
+            NSFontAttributeName: [UIFont systemFontOfSize:14],
+            NSForegroundColorAttributeName: [UIColor.whiteColor colorWithAlphaComponent:0.7],
+            NSParagraphStyleAttributeName: paragraphStyle
+        }];
+    [attributed appendAttributedString:[[NSAttributedString alloc]
+        initWithString:@"✓"
+        attributes:@{
+            NSFontAttributeName: [UIFont systemFontOfSize:14],
+            NSForegroundColorAttributeName: UIColor.systemGreenColor
+        }]];
+    versionLabel.attributedText = attributed;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        versionLabel.attributedText = SSCombinedVersionString();
+    });
 }
 
 
@@ -210,22 +228,25 @@ void installSideStoreHooks(void) {
         method_setImplementation(viewDidLoadMethod, (IMP)SideStoreMyAppsViewController_hook_viewDidload);
         class_addMethod(PrivClass(MyAppsViewController), @selector(escapeButtonTapped:), (IMP)SideStoreMyAppsViewController_hook_escapeButtonTapped, "v@:@");
         
-        // add version number
-        SSVersionWindows = [NSMutableDictionary dictionary];
+        // name both builds in the settings page's own
+        // version label, at the bottom of that page —
+        // no floating version window (Ann 2026-11-30).
+        Class settingsClass = objc_lookUpClass("SideStore.SettingsViewController");
+        if (!settingsClass) {
+            settingsClass = objc_lookUpClass("SettingsViewController");
+        }
+        Method settingsViewDidLoadMethod = settingsClass
+            ? class_getInstanceMethod(settingsClass, @selector(viewDidLoad)) : nil;
+        if (settingsViewDidLoadMethod) {
+            SideStoreSettingsViewController_orig_viewDidload = (void (*)(id, SEL))method_getImplementation(settingsViewDidLoadMethod);
+            method_setImplementation(settingsViewDidLoadMethod, (IMP)SideStoreSettingsViewController_hook_viewDidload);
+        }
+        Method copyVersionMethod = settingsClass
+            ? class_getInstanceMethod(settingsClass, @selector(copyVersionLabelTapped)) : nil;
+        if (copyVersionMethod) {
+            method_setImplementation(copyVersionMethod, (IMP)SideStoreSettingsViewController_hook_copyVersionLabelTapped);
+        }
 
-        SSSceneObserver =
-        [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification
-                                                        object:nil
-                                                         queue:NSOperationQueue.mainQueue
-                                                    usingBlock:^(NSNotification *notification) {
-            UIScene *scene = notification.object;
-            
-            if ([scene isKindOfClass:UIWindowScene.class]) {
-                SSInstallVersionWindow((UIWindowScene *)scene);
-            }
-        }];
-        
-        
         
     }
     

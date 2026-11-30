@@ -477,13 +477,15 @@ class AppInfoProvider {
     /// takeover path (the dock surface was hidden from
     /// outside) both end here.
     private func removeHiddenHandle() {
-        // An app switcher cannot outlive its handle:
-        // if the handle goes (the dock recalls, an
+        // A live pull cannot outlive its handle: if
+        // the handle goes (the dock recalls, an
         // external takeover hides the surface), the
-        // switcher and its backdrop go with it, and the
-        // frozen windows come back.
-        if appSwitcherView != nil || switcherBackdrop != nil {
-            dismissAppSwitcher()
+        // pull and its backdrop go with it.
+        if pullBackdrop != nil {
+            pullPeeking = false
+            dockPullPeeking = false
+            dockPullProgress = nil
+            removePullBackdrop(animated: false)
         }
         if let handle = hiddenHandle {
             hiddenHandle = nil
@@ -495,38 +497,28 @@ class AppInfoProvider {
         }
     }
 
-    // MARK: - Handle app switcher
+    // MARK: - The handle's pull
 
-    /// The app switcher's pieces (Ann 2026-11-30, the
-    /// design that replaced the slide-to-select
-    /// ribbon): the handle opens one of three forms —
-    /// the expanded dock itself, an iPhone-style card
-    /// carousel, or an iPad-style card grid — picked
-    /// in Settings. Opening is a tap or an inward pull
-    /// (the pull only opens; it never selects), and
-    /// inside the switcher everything is taps: a card
-    /// switches, a swipe up on a card closes its app,
-    /// the empty stage goes Home. The cards show
-    /// cached still snapshots, never live windows —
-    /// the live surfaces are hidden for the switcher's
-    /// whole open life, which is what keeps it smooth
-    /// where Weizhu's live-card switcher stutters.
-    private var appSwitcherView: LCMultitaskSwitcherView?
-    /// The switcher's backdrop and the animator
-    /// holding its blur strength (see
-    /// makeSwitcherBackdrop).
-    private var switcherBackdrop: UIView?
-    private var switcherBackdropAnimator: UIViewPropertyAnimator?
+    /// The handle's pieces (Ann 2026-11-30): the
+    /// handle opens the floating dock — by tap, or by
+    /// an inward pull whose expansion rides the finger
+    /// and whose remainder scrubs the dock's icons.
+    /// (A card-grid switcher shared this section until
+    /// she removed it the same day: one form is
+    /// enough.)
+    /// The pull's backdrop and the animator holding
+    /// its blur strength (see makePullBackdrop).
+    private var pullBackdrop: UIView?
+    private var pullBackdropAnimator: UIViewPropertyAnimator?
     /// How far toward full blur the backdrop may go:
     /// fixed at her word (Ann 2026-11-30) — the blur
     /// sits at 60% transparency, so its fraction
     /// caps at 0.4.
-    private let switcherBackdropStrength: CGFloat = 0.4
+    private let pullBackdropStrength: CGFloat = 0.4
     /// True between a pull's first lean and its commit
-    /// or retract: the backdrop (and, for the card
-    /// forms, the switcher itself) is on stage
-    /// following the finger, not yet open.
-    private var switcherPullPeeking = false
+    /// or retract: the backdrop is on stage following
+    /// the finger, not yet open.
+    private var pullPeeking = false
     /// A dock-form pull is peeking: the dock's surface
     /// rides the finger (see dockPullProgress), and a
     /// retract must hide it again.
@@ -555,43 +547,15 @@ class AppInfoProvider {
     /// Home tile): the dock view draws its glass block
     /// on it, and the scrub's release selects it.
     @Published var dockScrubCandidate: Int?
-    /// The app in front when the switcher opened:
-    /// tapping its card is a no-op, as switching to
-    /// the front app from the dock is.
-    private var switcherFrontUUID: String?
-    /// The guest windows hidden for the switcher's
-    /// open life, each with the visibility it had
-    /// before — restored exactly on the way out.
-    private var switcherHiddenWindows: [(view: UIView, wasHidden: Bool)] = []
-
-    /// Her handle-form choice from Settings: 0 the
-    /// expanded dock, 2 the card grid. (1 was the
-    /// iPhone-style cards, removed 2026-11-30; a
-    /// stored 1 lands on the grid.)
-    private var handleExpandMode: Int {
-        let stored = LCUtils.appGroupUserDefault.integer(forKey: "LCHandleExpandMode")
-        return stored == 1 ? 2 : stored
-    }
-
     /// How far in (pt) a pull on the handle must reach
-    /// to open its form: the pull's whole travel — the
+    /// to open the dock: the pull's whole travel — the
     /// reveal progress is measured over it, and
     /// reaching the end is what commits the open.
     private var handlePullTravel: CGFloat { 48 }
 
-    /// The handle's tap: with the switcher open it
-    /// closes it; otherwise it opens the form her
-    /// setting picks.
+    /// The handle's tap: the dock grows out of it.
     private func handleHandleTap() {
-        if appSwitcherView != nil {
-            dismissAppSwitcher()
-            return
-        }
-        if handleExpandMode == 0 {
-            expandDockFromHidden()
-        } else {
-            presentAppSwitcher(peeking: false)
-        }
+        expandDockFromHidden()
     }
 
     /// The handle's pull, in its beats: the lean and
@@ -608,39 +572,32 @@ class AppInfoProvider {
             // the .changed reports drive the reveal.
             break
         case .changed:
-            updateSwitcherPull(progress: min(max(inward / handlePullTravel, 0), 1))
+            updatePull(progress: min(max(inward / handlePullTravel, 0), 1))
         case .ended:
-            commitSwitcherPull()
+            commitPull()
         case .cancelled:
-            retractSwitcherPull()
+            retractPull()
         }
     }
 
-    private func updateSwitcherPull(progress: CGFloat) {
+    private func updatePull(progress: CGFloat) {
         guard !apps.isEmpty else { return }
-        if !switcherPullPeeking {
-            switcherPullPeeking = true
-            if handleExpandMode == 0 {
-                // The dock answers the pull itself (Ann
-                // 2026-11-30): its surface rides the
-                // finger over the scrubbing backdrop —
-                // the progress tail below drives it — and
-                // a retract hides it again. The commit
-                // swaps the backdrop for the dock's own
-                // scrim, as before.
-                guard let handle = hiddenHandle, let parent = handle.superview else { return }
-                buildSwitcherBackdropIfNeeded(in: parent)
-                dockPullPeeking = true
-            } else {
-                presentAppSwitcher(peeking: true)
-            }
+        if !pullPeeking {
+            pullPeeking = true
+            // The dock answers the pull itself (Ann
+            // 2026-11-30): its surface rides the
+            // finger over the scrubbing backdrop —
+            // the progress tail below drives it — and
+            // a retract hides it again. The commit
+            // swaps the backdrop for the dock's own
+            // scrim, as before.
+            guard let handle = hiddenHandle, let parent = handle.superview else { return }
+            buildPullBackdropIfNeeded(in: parent)
+            dockPullPeeking = true
         }
-        scrubSwitcherBackdrop(progress: progress)
-        if handleExpandMode == 0, dockPullPeeking {
+        scrubPullBackdrop(progress: progress)
+        if dockPullPeeking {
             applyDockPullProgress(progress)
-        }
-        if handleExpandMode != 0 {
-            appSwitcherView?.setReveal(progress)
         }
     }
 
@@ -668,50 +625,44 @@ class AppInfoProvider {
         dockPullProgress = progress
     }
 
-    private func commitSwitcherPull() {
-        guard switcherPullPeeking else {
+    private func commitPull() {
+        guard pullPeeking else {
             // A pull that crossed in a single event,
             // with no lean reported first: open from
             // rest, the same as a tap.
             handleHandleTap()
             return
         }
-        switcherPullPeeking = false
-        if handleExpandMode == 0 {
-            removeSwitcherBackdrop(animated: true)
-            // The pull rode the surface to fully open —
-            // progress 1 IS the expanded frame and the
-            // expanded morph — so settle the logical
-            // state in step and let the frame pass land
-            // on a dock already where it belongs; the
-            // morph's spring takes it from the ridden
-            // value.
-            isDockHidden = false
-            isCollapsed = false
-            updateDockFrame()
-            dockPullProgress = nil
-            beginDockScrub()
-        } else if appSwitcherView != nil {
-            finishOpeningAppSwitcher(staggeredEntrance: false)
-        }
+        pullPeeking = false
+        removePullBackdrop(animated: true)
+        // The pull rode the surface to fully open —
+        // progress 1 IS the expanded frame and the
+        // expanded morph — so settle the logical
+        // state in step and let the frame pass land
+        // on a dock already where it belongs; the
+        // morph's spring takes it from the ridden
+        // value.
+        isDockHidden = false
+        isCollapsed = false
+        updateDockFrame()
+        dockPullProgress = nil
+        beginDockScrub()
     }
 
-    private func retractSwitcherPull() {
-        guard switcherPullPeeking else { return }
-        switcherPullPeeking = false
+    private func retractPull() {
+        guard pullPeeking else { return }
+        pullPeeking = false
         if dockPullPeeking {
-            // The dock form peeked by riding the
-            // finger; a retract puts it away again —
-            // the morph springs home as the value is
-            // released, the frame on hideDockToSide's
-            // own spring, from the ridden frame.
+            // The dock peeked by riding the finger; a
+            // retract puts it away again — the morph
+            // springs home as the value is released,
+            // the frame on hideDockToSide's own spring,
+            // from the ridden frame.
             dockPullPeeking = false
             dockPullProgress = nil
             hideDockToSide()
         }
-        // Nothing was frozen yet — peeking never hides
-        // a window — so the peek just fades back out.
-        tearDownAppSwitcher()
+        removePullBackdrop(animated: true)
     }
 
     // MARK: The dock's pull scrub
@@ -803,228 +754,19 @@ class AppInfoProvider {
         return hostingView.convert(local, to: nil)
     }
 
-    /// Build the switcher (and its backdrop) over the
-    /// handle's stage. Peeking builds it at reveal 0
-    /// under the pull's finger; a plain open builds it
-    /// and runs the whole opening at once.
-    private func presentAppSwitcher(peeking: Bool) {
-        guard appSwitcherView == nil,
-              let handle = hiddenHandle,
-              let parent = handle.superview else { return }
-        guard !apps.isEmpty else {
-            if !peeking { expandDockFromHidden() }
-            return
-        }
-        buildSwitcherBackdropIfNeeded(in: parent)
-        switcherFrontUUID = frontAppUUID
-        // Cards in dock order — the order the dock
-        // itself uses. There is no Home card (Ann
-        // 2026-11-30 asked for it gone): the empty
-        // stage's tap goes Home instead. Snapshots
-        // come from the cache (see the snapshot
-        // section below); finishOpening asks every
-        // app for a fresh photo of itself, which only
-        // refills the cache for the next open — the
-        // open cards keep the photos they were built
-        // with (Ann 2026-11-30: no watching the
-        // pictures change under her).
-        let items: [LCMultitaskSwitcherView.Item] = apps.map { app in
-            LCMultitaskSwitcherView.Item(
-                uuid: app.appUUID, name: app.appName,
-                icon: switcherIcon(for: app),
-                snapshot: switcherSnapshot(for: app))
-        }
-        let switcher = LCMultitaskSwitcherView(items: items)
-        switcher.frame = parent.bounds
-        switcher.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        switcher.onSelect = { [weak self] uuid, rect in
-            self?.switcherDidSelect(uuid: uuid, cardRect: rect)
-        }
-        switcher.onCloseApp = { [weak self] uuid in
-            self?.switcherDidClose(uuid: uuid)
-        }
-        // The empty stage's tap goes Home (Ann
-        // 2026-11-30), now that the Home card is
-        // gone: every window minimizes away.
-        switcher.onDismiss = { [weak self] in self?.switcherDidChooseHome() }
-        parent.addSubview(switcher)
-        parent.bringSubviewToFront(handle)
-        appSwitcherView = switcher
-        switcher.setReveal(0)
-        if !peeking {
-            finishOpeningAppSwitcher(staggeredEntrance: true)
-        }
-    }
+    // MARK: - Pull backdrop
 
-    /// The second half of opening, shared by the tap
-    /// and the committed pull: freeze the live windows
-    /// (the cards are stills; nothing under the
-    /// switcher renders), settle the backdrop, and
-    /// spring the cards in.
-    private func finishOpeningAppSwitcher(staggeredEntrance: Bool) {
-        guard let switcher = appSwitcherView else { return }
-        freezeSwitcherWindows()
-        settleSwitcherBackdrop()
-        // The cards are built by the first layout;
-        // force it now so the entrance has cards to
-        // land (the tap's stagger) or to settle (the
-        // pull's landing).
-        switcher.layoutIfNeeded()
-        if staggeredEntrance {
-            switcher.animateIn()
-        } else {
-            switcher.settleIn()
-        }
-        requestSwitcherSnapshots()
-    }
-
-    private func freezeSwitcherWindows() {
-        switcherHiddenWindows = apps.compactMap { app in
-            guard let view = app.view else { return nil }
-            return (view: view, wasHidden: view.isHidden)
-        }
-        for entry in switcherHiddenWindows where !entry.wasHidden {
-            entry.view.isHidden = true
-        }
-    }
-
-    private func unfreezeSwitcherWindows() {
-        for entry in switcherHiddenWindows where !entry.wasHidden {
-            entry.view.isHidden = false
-        }
-        switcherHiddenWindows = []
-    }
-
-    /// A card was tapped. The target stays hidden for
-    /// now: the bring-to-front path grows it out of
-    /// its card itself, the way it grows minimized
-    /// apps out of their dock icons. Every other
-    /// window is restored first.
-    private func switcherDidSelect(uuid: String, cardRect: CGRect) {
-        let target = apps.first(where: { $0.appUUID == uuid })?.view
-        let wasFront = uuid == switcherFrontUUID
-        for entry in switcherHiddenWindows where !entry.wasHidden {
-            if entry.view !== target {
-                entry.view.isHidden = false
-            }
-        }
-        switcherHiddenWindows = []
-        // A card was picked: the picked card stays
-        // under the window growing out of it while
-        // every other card fades away (Ann 2026-11-30,
-        // later) — the plain fade is kept for the
-        // other ways out (dismissAppSwitcher,
-        // switcherDidChooseHome).
-        tearDownAppSwitcherForSelection(uuid: uuid)
-        if wasFront {
-            // Already in front: no switch, just unfreeze.
-            target?.isHidden = false
-        } else {
-            _ = bringMultitaskViewToFront(uuid: uuid, from: cardRect, sourceIsCard: true)
-        }
-    }
-
-    /// A card was swiped away: close its app through
-    /// the same path as the dock's red X. The switcher
-    /// has already removed the card itself.
-    private func switcherDidClose(uuid: String) {
-        pruneSwitcherSnapshot(uuid: uuid)
-        let wasLast = apps.count <= 1
-        _ = MultitaskManager.terminateApp(container: uuid)
-        if wasLast {
-            dismissAppSwitcher()
-        }
-    }
-
-    private func switcherDidChooseHome() {
-        unfreezeSwitcherWindows()
-        tearDownAppSwitcher()
-        minimizeAllWindows()
-    }
-
-    /// The plain way out (backdrop tap, handle tap
-    /// while open, the handle itself going away):
-    /// every window comes back exactly as it was.
-    private func dismissAppSwitcher() {
-        switcherPullPeeking = false
-        unfreezeSwitcherWindows()
-        tearDownAppSwitcher()
-    }
-
-    private func tearDownAppSwitcher(animated: Bool = true) {
-        let switcher = appSwitcherView
-        appSwitcherView = nil
-        switcherFrontUUID = nil
-        if let switcher {
-            if animated {
-                // The plain way out mirrors the way in
-                // (Ann 2026-11-30): a fade with a slight
-                // shrink and sink, a touch quicker than
-                // the entrance.
-                UIView.animate(withDuration: 0.2, animations: {
-                    switcher.alpha = 0
-                    switcher.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
-                        .translatedBy(x: 0, y: 8)
-                }, completion: { _ in
-                    switcher.removeFromSuperview()
-                })
-            } else {
-                switcher.removeFromSuperview()
-            }
-        }
-        removeSwitcherBackdrop(animated: animated)
-    }
-
-    /// The selection way out of the switcher: the
-    /// view fades its unpicked cards and removes
-    /// itself once they are gone (see
-    /// animateSelectionExit), the backdrop fades as
-    /// usual, and the manager lets go of both at
-    /// once — the picked window's growth is the only
-    /// motion that outlives them.
-    private func tearDownAppSwitcherForSelection(uuid: String) {
-        let switcher = appSwitcherView
-        appSwitcherView = nil
-        switcherFrontUUID = nil
-        switcher?.animateSelectionExit(uuid: uuid)
-        removeSwitcherBackdrop(animated: true)
-    }
-
-    /// The switcher's card icons, from the same cache
-    /// the dock reads; a miss loads the way the dock
-    /// loads and lands on the card when it lands.
-    private func switcherIcon(for app: DockAppModel) -> UIImage? {
-        let cacheKey = "\(app.appName)_\(app.appUUID)"
-        if let icon = IconCacheManager.shared.getIcon(for: cacheKey) {
-            return icon
-        }
-        if let info = app.appInfo {
-            let darkIcon = LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                guard let icon = info.iconIsDarkIcon(darkIcon) else { return }
-                IconCacheManager.shared.setIcon(icon, for: cacheKey)
-                DispatchQueue.main.async { [weak self] in
-                    self?.appSwitcherView?.setIcon(icon, for: app.appUUID)
-                }
-            }
-        }
-        return nil
-    }
-
-    // MARK: - Switcher backdrop
-
-    /// The switcher's one backdrop: frosted glass
-    /// (Ann 2026-11-30: the plain black dim is gone,
-    /// and the blur's switch and slider with it —
-    /// the blur is simply what the backdrop is, at
-    /// the fixed strength above). A dark material
-    /// blur whose strength lives in an animator's
+    /// The pull's one backdrop: frosted glass (Ann
+    /// 2026-11-30: the plain black dim is gone, and
+    /// the blur's switch and slider with it — the
+    /// blur is simply what the backdrop is, at the
+    /// fixed strength above). A dark material blur
+    /// whose strength lives in an animator's
     /// fraction — the stage keeps its colours but
-    /// loses every detail that fought the cards, the
-    /// way iOS blurs the stage behind its own
-    /// switcher. The backdrop takes no touches; the
-    /// switcher above it fields them.
-    private func makeSwitcherBackdrop(in parent: UIView)
+    /// loses every detail, the way iOS blurs the
+    /// stage behind its own switcher. The backdrop
+    /// takes no touches.
+    private func makePullBackdrop(in parent: UIView)
         -> (view: UIView, animator: UIViewPropertyAnimator?) {
         let veil = UIVisualEffectView(effect: nil)
         veil.frame = parent.bounds
@@ -1039,11 +781,11 @@ class AppInfoProvider {
         return (veil, animator)
     }
 
-    private func buildSwitcherBackdropIfNeeded(in parent: UIView) {
-        guard switcherBackdrop == nil else { return }
-        let made = makeSwitcherBackdrop(in: parent)
-        switcherBackdrop = made.view
-        switcherBackdropAnimator = made.animator
+    private func buildPullBackdropIfNeeded(in parent: UIView) {
+        guard pullBackdrop == nil else { return }
+        let made = makePullBackdrop(in: parent)
+        pullBackdrop = made.view
+        pullBackdropAnimator = made.animator
         if let handle = hiddenHandle {
             parent.bringSubviewToFront(handle)
         }
@@ -1051,26 +793,16 @@ class AppInfoProvider {
 
     /// Drive the backdrop to a pull progress: the
     /// blur scrubs its strength and fades in with it.
-    private func scrubSwitcherBackdrop(progress: CGFloat) {
-        switcherBackdropAnimator?.fractionComplete = progress * switcherBackdropStrength
-        switcherBackdrop?.alpha = progress
+    private func scrubPullBackdrop(progress: CGFloat) {
+        pullBackdropAnimator?.fractionComplete = progress * pullBackdropStrength
+        pullBackdrop?.alpha = progress
     }
 
-    /// The backdrop at rest, fully open. A committed
-    /// pull is already here (its progress reached 1),
-    /// so this only visibly runs for tap opens.
-    private func settleSwitcherBackdrop() {
-        switcherBackdropAnimator?.fractionComplete = switcherBackdropStrength
-        UIView.animate(withDuration: 0.25) {
-            self.switcherBackdrop?.alpha = 1
-        }
-    }
-
-    private func removeSwitcherBackdrop(animated: Bool) {
-        guard let backdrop = switcherBackdrop else { return }
-        switcherBackdrop = nil
-        let animator = switcherBackdropAnimator
-        switcherBackdropAnimator = nil
+    private func removePullBackdrop(animated: Bool) {
+        guard let backdrop = pullBackdrop else { return }
+        pullBackdrop = nil
+        let animator = pullBackdropAnimator
+        pullBackdropAnimator = nil
         if animated {
             UIView.animate(withDuration: 0.18, animations: {
                 backdrop.alpha = 0
@@ -1084,109 +816,6 @@ class AppInfoProvider {
         }
     }
 
-    // MARK: - Switcher snapshot cache
-
-    /// Still photos for the switcher's cards, one per
-    /// running app. The host only KEEPS the photos —
-    /// it cannot take them: a guest's content reaches
-    /// the stage as a scene presentation surface, and
-    /// drawing that surface renders blank (Ann
-    /// 2026-11-30: the cards came out white). So each
-    /// guest photographs its own window (guest side:
-    /// LCSwitcherCaptureSnapshot in
-    /// TweakLoader/UIKit+GuestHooks.m) and files the
-    /// JPEG here, in the app-group container; the
-    /// guest judges flatness and timing itself. The
-    /// host's parts: this memory cache over those
-    /// files, and — when the switcher opens — a
-    /// broadcast asking every running app for a fresh
-    /// photo, whose arrivals are picked up below
-    /// into this cache only, never onto the open
-    /// cards. An app with no photo at all gets the
-    /// switcher's placeholder card.
-    private var switcherSnapshots: [String: UIImage] = [:]
-    /// When each filed photo was last seen to change,
-    /// so the pickups only reload what a guest
-    /// actually re-photographed.
-    private var switcherSnapshotFileDates: [String: Date] = [:]
-
-    private var switcherSnapshotDirectory: URL? {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: LCSharedUtils.appGroupID()) else { return nil }
-        let directory = container.appendingPathComponent("SwitcherSnapshots", isDirectory: true)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory
-    }
-
-    private func switcherSnapshot(for app: DockAppModel) -> UIImage? {
-        if let image = switcherSnapshots[app.appUUID] {
-            return image
-        }
-        return loadSwitcherSnapshotFromDisk(uuid: app.appUUID)
-    }
-
-    /// Read one filed photo into the memory cache,
-    /// decoded ahead of display so a card never
-    /// stalls a scroll on a lazy JPEG decode.
-    @discardableResult
-    private func loadSwitcherSnapshotFromDisk(uuid: String) -> UIImage? {
-        guard let directory = switcherSnapshotDirectory else { return nil }
-        let file = directory.appendingPathComponent(uuid + ".jpg")
-        guard let image = UIImage(contentsOfFile: file.path) else { return nil }
-        let decoded = image.preparingForDisplay() ?? image
-        switcherSnapshots[uuid] = decoded
-        if let date = (try? FileManager.default.attributesOfItem(
-            atPath: file.path))?[.modificationDate] as? Date {
-            switcherSnapshotFileDates[uuid] = date
-        }
-        return decoded
-    }
-
-    /// Ask every running app for a fresh photo of
-    /// itself, then pick the arrivals up as they
-    /// land: guests draw and file within a few
-    /// hundred milliseconds, so the pickups sweep a
-    /// short ladder after the broadcast. The pickups
-    /// only warm the cache for the next open; the
-    /// cards of the switcher that asked keep the
-    /// photos they opened with.
-    private func requestSwitcherSnapshots() {
-        CFNotificationCenterPostNotification(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            CFNotificationName("com.livecontainer.switcher.requestSnapshot" as CFString),
-            nil, nil, true)
-        for delay in [0.5, 1.2, 2.5] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                self?.reloadSwitcherSnapshotsFromDisk()
-            }
-        }
-    }
-
-    /// Take any photo a guest re-filed since it was
-    /// last seen into the cache. Deliberately not
-    /// onto a card: a switcher that is open keeps
-    /// the photos it opened with, and the fresh ones
-    /// are what the next open picks.
-    private func reloadSwitcherSnapshotsFromDisk() {
-        guard let directory = switcherSnapshotDirectory else { return }
-        for app in apps {
-            let file = directory.appendingPathComponent(app.appUUID + ".jpg")
-            guard let date = (try? FileManager.default.attributesOfItem(
-                atPath: file.path))?[.modificationDate] as? Date,
-                  switcherSnapshotFileDates[app.appUUID] != date else { continue }
-            switcherSnapshotFileDates[app.appUUID] = date
-            loadSwitcherSnapshotFromDisk(uuid: app.appUUID)
-        }
-    }
-
-    private func pruneSwitcherSnapshot(uuid: String) {
-        switcherSnapshots[uuid] = nil
-        switcherSnapshotFileDates[uuid] = nil
-        if let directory = switcherSnapshotDirectory {
-            try? FileManager.default.removeItem(
-                at: directory.appendingPathComponent(uuid + ".jpg"))
-        }
-    }
     private func syncHiddenHandle(dockFrame: CGRect, isOnRightSide: Bool) {
         // The last condition is the takeover guard: while an
         // external multitask UI （微珠） has the dock surface
@@ -1436,7 +1065,6 @@ class AppInfoProvider {
         
         DispatchQueue.main.async {
             self.apps.removeAll { $0.appUUID == appUUID }
-            self.pruneSwitcherSnapshot(uuid: appUUID)
 
             if self.apps.isEmpty {
                 self.hideDock()
@@ -1659,24 +1287,18 @@ class AppInfoProvider {
     }
     
     // Find and bring corresponding multitask view to front. When the
-    // caller knows which icon was tapped (dock icon, grid cell, banner),
+    // caller knows which icon was tapped (dock icon, banner),
     // it passes that icon's frame in window coordinates and the window
     // grows out of it, iOS-style (Ann 2026-11-23).
-    func bringMultitaskViewToFront(uuid: String, from sourceRect: CGRect? = nil, sourceIsCard: Bool = false) -> Bool {
+    func bringMultitaskViewToFront(uuid: String, from sourceRect: CGRect? = nil) -> Bool {
         guard let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene else {
             return false
         }
 
-        // No photograph is taken here: the app
-        // leaving the front photographs itself as it
-        // resigns active, guest-side (see the
-        // snapshot cache) — the host cannot draw a
-        // guest's scene surface.
-
         for window in windowScene.windows {
             if let targetView = findMultitaskView(in: window, withUUID: uuid) {
                 passURLSchemeToView(targetView)
-                animateViewAppearance(targetView, from: sourceRect, in: window, sourceIsCard: sourceIsCard)
+                animateViewAppearance(targetView, from: sourceRect, in: window)
                 // Every reopen path funnels through here (home
                 // grid, banner, dock icon, previous-app jump):
                 // re-derive the window's scrim from the dock's
@@ -1701,7 +1323,7 @@ class AppInfoProvider {
         }
     }
 
-    private func animateViewAppearance(_ view: UIView, from sourceRect: CGRect?, in window: UIWindow, sourceIsCard: Bool = false) {
+    private func animateViewAppearance(_ view: UIView, from sourceRect: CGRect?, in window: UIWindow) {
         let isHidden = view.isHidden || view.alpha < 0.1
         let decoratedVC = view._viewDelegate() as? DecoratedAppSceneViewController
         let isMaximized = decoratedVC?.isMaximized ?? false
@@ -1735,13 +1357,9 @@ class AppInfoProvider {
                 zoomsFromRect = true
                 let startRect = superview.convert(effectiveRect, from: window)
                 view.frame = startRect
-                // 起点圆角要和被点的东西一致：从切换器卡片长出时用卡
-                // 片自己的等比圆角（与卡片显示时同一个数），窗口看着
-                // 就是卡片本身在变大；从图标长出时沿用图标圆角的
+                // 起点圆角和被点的图标一致：图标圆角的
                 // 0.22×高（Ann 2026-11-30）。
-                view.layer.cornerRadius = sourceIsCard
-                    ? LCSwitcherCardMetrics.previewCornerRadius(previewWidth: startRect.width)
-                    : startRect.height * 0.22
+                view.layer.cornerRadius = startRect.height * 0.22
                 view.alpha = 1.0
                 view.isHidden = false
             } else {
@@ -1815,12 +1433,11 @@ class AppInfoProvider {
         DispatchQueue.main.async {
             self.apps.append(appModel)
 
-            // Warm the quick switcher's icon cache
-            // while the app is starting anyway: a
-            // summon that finds every icon already
-            // cached never flashes a blank stop (Ann
-            // 2026-11-30). Same key and recipe the
-            // summon itself uses.
+            // Warm the icon cache while the app is
+            // starting anyway: a dock that finds every
+            // icon already cached never flashes a
+            // blank stop (Ann 2026-11-30). Same key
+            // and recipe the dock itself uses.
             let cacheKey = "\(appName)_\(appUUID)"
             if IconCacheManager.shared.getIcon(for: cacheKey) == nil, let appInfo {
                 let darkIcon = LCUtils.appGroupUserDefault.bool(forKey: "darkModeIcon")
@@ -1941,8 +1558,9 @@ class AppInfoProvider {
         if frontAppUUID != frontUUID {
             // Whoever just left the front becomes the
             // "previous app" — including going home: the
-            // app just left is where the handle's quick
-            // switcher starts when nothing is in front.
+            // app just left is where a long press on the
+            // handle jumps back to when nothing is in
+            // front.
             if let leaving = frontAppUUID {
                 previousAppUUID = leaving
             }
@@ -2853,9 +2471,7 @@ private final class LCHiddenDockHandleView: UIView, UIGestureRecognizerDelegate 
     // flat (Ann 2026-11-25), so the two states share one
     // height and one center line.
 
-    /// A tap: the manager opens the handle's form (or
-    /// closes the switcher, when a tap lands with it
-    /// open).
+    /// A tap: the manager opens the dock.
     var onExpand: (() -> Void)?
     /// The pull-to-open session, driven by the pan
     /// once it leans or locks inward: the beats carry

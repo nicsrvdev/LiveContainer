@@ -19,7 +19,6 @@ struct LCMultitaskSettingView: View {
     @AppStorage("LCMaxOneAppOnStage", store: LCUtils.appGroupUserDefault) var onlyOneAppOnStage = false
     @AppStorage("LCDockWidth", store: LCUtils.appGroupUserDefault) var dockWidth: Double = 80
     @AppStorage("LCBreathingLightColor", store: LCUtils.appGroupUserDefault) var breathingLightColorRaw: String = LCBreathingLightColor.standard.rawValue
-    @AppStorage("LCHandleExpandMode", store: LCUtils.appGroupUserDefault) var handleExpandMode = 0
     @State private var showBreathingColorPicker = false
     @AppStorage("LCRedirectURLToHost", store: LCUtils.appGroupUserDefault) var redirectURLToHost = false
     
@@ -120,30 +119,6 @@ struct LCMultitaskSettingView: View {
                     }
                 }
                 .buttonStyle(.plain)
-                // The handle's form (Ann 2026-11-30): the
-                // handle opens one of two forms — the
-                // expanded dock itself or the card grid —
-                // by tap or by an inward pull (the pull
-                // only opens; it never selects). The
-                // manager reads the same key live, at
-                // each tap and pull.
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("lc.settings.handleExpandMode".loc)
-                    Picker(selection: $handleExpandMode) {
-                        Text("lc.settings.handleExpandMode.dock".loc).tag(0)
-                        Text("lc.settings.handleExpandMode.ipad".loc).tag(2)
-                    } label: {
-                        EmptyView()
-                    }
-                    .pickerStyle(.segmented)
-                }
-                .padding(.vertical, 4)
-                .onAppear {
-                    // A stored 1 was the iPhone-style
-                    // cards, removed: land on the grid so
-                    // the picker shows a real selection.
-                    if handleExpandMode == 1 { handleExpandMode = 2 }
-                }
             }
 
             // The tutorial entries (Ann 2026-11-27): the

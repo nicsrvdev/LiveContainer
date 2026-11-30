@@ -7,13 +7,15 @@ brew install ldid
 mv "$archive_path.xcarchive/Products/Applications" Payload
 
 # Fork version stamp (Ann 2026-11-30): four
-# segments — upstream's three, plus a segment
-# made of the build date and the workflow run
-# number, so every nightly is distinguishable
-# and her own source can spot a newer build.
+# segments — upstream's three, plus the workflow
+# run number alone as the fourth, so every
+# nightly is distinguishable and her own source
+# can spot a newer build. (The first cut packed
+# the build date in front of the number; she
+# found that too long and ordered it dropped.)
 # Stamped here, before both zips, so the
 # standalone and combined IPAs agree.
-FORK_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/LiveContainer.app/Info.plist).$(TZ=Asia/Shanghai date +%Y%m%d)$(printf '%02d' "${GITHUB_RUN_NUMBER:-1}")"
+FORK_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Payload/LiveContainer.app/Info.plist).${GITHUB_RUN_NUMBER:-1}"
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $FORK_VERSION" Payload/LiveContainer.app/Info.plist
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $FORK_VERSION" Payload/LiveContainer.app/Info.plist
 
